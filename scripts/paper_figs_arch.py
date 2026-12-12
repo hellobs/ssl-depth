@@ -153,7 +153,7 @@ def draw_loops():
     for x1, x2 in [(0.90, 1.15), (3.25, 3.88), (5.52, 5.95), (7.95, 8.60)]:
         arrow(ax, x1, ys, x2, ys)
 
-    ax.text(2.20, ys - 0.72, "5.76 至 22.67 毫秒", fontsize=FS_S, color=BLUE_E, ha="center")
+    ax.text(2.20, ys - 0.72, "2.6 至 15.9 毫秒", fontsize=FS_S, color=BLUE_E, ha="center")
 
     # 慢回路：飞行器状态回到大模型，大模型给避障判据送航点
     yb = 0.78

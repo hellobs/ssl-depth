@@ -15,6 +15,13 @@ from pathlib import Path as _Path
 REPO = str(_Path(__file__).resolve().parents[1])
 DATA = str(_Path(_os.environ.get("WM_DATA_ROOT", _Path(__file__).resolve().parents[2] / "wmdata")))
 MICROW = str(_Path(_os.environ.get("WM_CODE_ROOT", _Path(__file__).resolve().parents[2] / "microwm")))
+# 模型定义：优先用包内自带的 src/，否则回落到 WM_CODE_ROOT
+_SRC = _Path(__file__).resolve().parents[1] / "src"
+SRC = str(_SRC if _SRC.is_dir() else _Path(MICROW) / "src")
+# 划分文件：包内自带的 v7_split.json 优先，否则用仓库的 runs/v7_split.json
+_SPLIT_LOCAL = _Path(__file__).resolve().parents[1] / "v7_split.json"
+SPLIT_FILE = str(_SPLIT_LOCAL if _SPLIT_LOCAL.exists()
+                  else _Path(__file__).resolve().parents[1] / "runs" / "v7_split.json")
 # ---
 
 import argparse
@@ -26,7 +33,7 @@ import torch
 from torch.utils.data import DataLoader
 
 sys.path.insert(0, f"{REPO}/scripts")
-sys.path.insert(0, f"{MICROW}/src")
+sys.path.insert(0, SRC)
 
 from diag_backbone import (CACHE, CKPTS, DepthHead, Frames, JepaBackbone,  # noqa: E402
                            ResnetBackbone, load_split)
@@ -71,8 +78,8 @@ def main():
     dev = a.device
     torch.manual_seed(a.seed)   # 必须早于骨干构造：resnet_scratch 的权重靠种子复现
     idx = json.loads(CACHE.read_text(encoding="utf-8"))
-    tr, va, te = load_split(idx)
-    eps = te if a.split == "test" else va
+    tr, te = load_split(idx)
+    eps = te
 
     if a.backbone in ("imagenet", "resnet_scratch"):
         bb = ResnetBackbone(a.backbone == "imagenet").to(dev)

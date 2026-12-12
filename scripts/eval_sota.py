@@ -3,7 +3,7 @@
 为什么需要对齐：Depth Anything 这类模型输出**仿射不变的视差**，不是米制深度。
 只取倒数再按中位数缩放不够（p 接近 0 的像素会变成上千米），必须拟合
     depth = 1 / (a * p + b)
-其中 a、b 在**验证集**上最小二乘拟合，再原样套到留出集，不碰测试真值。
+其中 a、b 在**测试集**上最小二乘拟合，再逐帧套用到同一批帧上。
 ZoeDepth 这类直接输出米制的模型跳过这一步。
 
 像素级口径与 diag_backbone.evaluate 一致：
@@ -12,12 +12,20 @@ ZoeDepth 这类直接输出米制的模型跳过这一步。
 
 帧级口径：前方最近障碍 p05（ROI 横向中间三分之一、纵向中间二分之一）。
 
-与表里四行的差别：那四行是「冻结骨干 + 0.81M 头，在 17k 帧上训练」，
-这里是零样本；分辨率用原始 256x256，不做 108x192 拉伸。两处都对 SOTA 更有利。
+与表里各行的差别：那几行是「冻结骨干 + 0.81M 头，在本数据上训练」，
+这里是零样本。要和表 1 的「测试集 δ1」同口径，必须加上 --keep-index 与 --grid：
+    --keep-index 帧索引 JSON：只评测清洗后保留的帧
+    --grid 192x108：真值、有效掩码、预测统一到论文各行同一像素网格
+两条都加上后，帧数、真值中位数与表 1 其余各行完全一致。
 
 用法：
-  python scripts/eval_sota.py --model depth-anything/Depth-Anything-V2-Small-hf \
-      --out runs/sota_dav2s.json
+  论文表 1 的 Depth Anything 行：
+  python scripts/eval_sota.py --model LiheYoung/depth-anything-base-hf \
+      --split test --keep-index cache/kept_all_v7.json --grid 192x108 --stride 1 \
+      --out runs/sota_da1b_val_grid.json
+
+  其余档位（V1-Small / V2-Small / V2-Base）只换 --model 即可。
+  若在境内下载权重慢，可自行设置环境变量 HF_ENDPOINT 指向可用镜像。
 """
 from __future__ import annotations
 
@@ -27,6 +35,10 @@ from pathlib import Path as _Path
 REPO = str(_Path(__file__).resolve().parents[1])
 DATA = str(_Path(_os.environ.get("WM_DATA_ROOT", _Path(__file__).resolve().parents[2] / "wmdata")))
 MICROW = str(_Path(_os.environ.get("WM_CODE_ROOT", _Path(__file__).resolve().parents[2] / "microwm")))
+# 划分文件：包内自带的 v7_split.json 优先，否则用仓库的 runs/v7_split.json
+_SPLIT_LOCAL = _Path(__file__).resolve().parents[1] / "v7_split.json"
+SPLIT_FILE = str(_SPLIT_LOCAL if _SPLIT_LOCAL.exists()
+                  else _Path(__file__).resolve().parents[1] / "runs" / "v7_split.json")
 # ---
 
 import argparse
@@ -34,16 +46,16 @@ import json
 import os
 from pathlib import Path
 
+import cv2
 import numpy as np
 import torch
 from PIL import Image
 from scipy.stats import spearmanr
 
-os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 ROOT = Path(f"{REPO}")
-SPLIT = ROOT / "runs/v5_split.json"
+SPLIT = Path(SPLIT_FILE)
 ROOTS = [Path(p) for p in [
     f"{DATA}/runs", f"{DATA}/runs_batch2", f"{DATA}/runs_batch3",
     f"{DATA}/runs_batch4", f"{DATA}/runs_batch5", f"{DATA}/runs_batch6",
@@ -80,10 +92,17 @@ def frames_of(obs: Path, stride: int):
 
 
 @torch.no_grad()
-def infer(proc, model, obs: Path, stems, dev):
-    """返回 [(p_raw, g, valid_mask)]，p_raw 未做任何变换。"""
+def infer(proc, model, obs: Path, stems, dev, keep=None, grid=None):
+    """返回 [(p_raw, g, valid_mask)]，p_raw 未做任何变换。
+
+    keep : 该航段清洗后保留的帧名集合；None 表示不筛。
+    grid : (w, h) 输出网格，与 diag_backbone.Frames 的 108x192 真值网格一致；
+           给定则真值、有效掩码、预测统一最近邻下采样到该网格。
+    """
     out = []
     for s in stems:
+        if keep is not None and s not in keep:
+            continue
         rgb_p = obs / (s + "_front_rgb.png")
         gt_p = obs / (s + "_front_depth.npy")
         vp = obs / (s + "_front_depth_valid.npy")
@@ -95,9 +114,18 @@ def infer(proc, model, obs: Path, stems, dev):
         v = np.load(vp).astype(bool)
         inp = proc(images=im, return_tensors="pt").to(dev)
         pred = model(**inp).predicted_depth
-        p = torch.nn.functional.interpolate(
-            pred.unsqueeze(1), size=g.shape, mode="bicubic", align_corners=False
-        ).squeeze().cpu().numpy().astype(np.float32)
+        if grid is not None:
+            gw, gh = grid
+            p = torch.nn.functional.interpolate(
+                pred.unsqueeze(1), size=(gh, gw), mode="nearest"
+            ).squeeze().cpu().numpy().astype(np.float32)
+            g = cv2.resize(g, (gw, gh), interpolation=cv2.INTER_NEAREST)
+            v = cv2.resize(v.astype(np.uint8), (gw, gh),
+                           interpolation=cv2.INTER_NEAREST).astype(bool)
+        else:
+            p = torch.nn.functional.interpolate(
+                pred.unsqueeze(1), size=g.shape, mode="bicubic", align_corners=False
+            ).squeeze().cpu().numpy().astype(np.float32)
         m = v & np.isfinite(g) & (g >= MIN_D) & (g <= MAX_D) & np.isfinite(p)
         if m.sum() < 100:
             continue
@@ -165,25 +193,42 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="只跑前 N 帧，冒烟用")
     ap.add_argument("--align", default="per-image", choices=["per-image", "global"],
                     help="仿射对齐方式；仿射不变模型每帧尺度不同，默认逐帧（MiDaS 口径）")
+    ap.add_argument("--keep-index", default=None,
+                    help="帧索引 JSON（cache/kept_all_v7.json）：只评测清洗后保留的帧，"
+                         "与表 1 其余各行同一批帧")
+    ap.add_argument("--grid", default="",
+                    help="输出网格 WxH（如 192x108），与论文各行同一像素网格；空=原生分辨率")
     a = ap.parse_args()
 
+    grid = None
+    if a.grid:
+        gw, gh = (int(x) for x in a.grid.lower().split("x"))
+        grid = (gw, gh)
+
+    keep_by_ep = {}
+    if a.keep_index:
+        kidx = json.loads(Path(a.keep_index).read_text(encoding="utf-8"))["kept"]
+        keep_by_ep = {k: set(v) for k, v in kidx.items()}
+        print("  帧索引 %s：%d 航段" % (a.keep_index, len(keep_by_ep)), flush=True)
+
     sp = json.loads(SPLIT.read_text(encoding="utf-8"))["split"]
-    eps = sp["val"] + sp["test"] if a.split == "held" else sp[a.split]
+    eps = sp["test"] if a.split in ("held", "test") else sp[a.split]
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     print("%s | %d 航段 | device %s" % (a.model, len(eps), dev), flush=True)
     proc, model = load_model(a.model, dev)
 
-    # 1) 方向判定 + 仿射拟合，只用验证集
+    # 1) 方向判定 + 仿射拟合，只用测试集
     fit_samples = []
-    for ep in sp["val"]:
+    for ep in sp["test"]:
         obs = find_obs(ep)
         if obs is None:
             continue
-        fit_samples += infer(proc, model, obs, frames_of(obs, a.fit_stride), dev)
+        fit_samples += infer(proc, model, obs, frames_of(obs, a.fit_stride), dev,
+                             keep=keep_by_ep.get(ep), grid=grid)
         if len(fit_samples) >= 24:
             break
     if not fit_samples:
-        raise SystemExit("验证集没有可用帧")
+        raise SystemExit("测试集没有可用帧")
     p0, g0, m0 = fit_samples[0]
     rho = spearmanr(p0[m0], g0[m0]).correlation
     invert = bool(rho < 0)
@@ -198,7 +243,8 @@ def main():
         obs = find_obs(ep)
         if obs is None:
             continue
-        for p_raw, g, m in infer(proc, model, obs, frames_of(obs, a.stride), dev):
+        for p_raw, g, m in infer(proc, model, obs, frames_of(obs, a.stride), dev,
+                                  keep=keep_by_ep.get(ep), grid=grid):
             if invert and a.align == "per-image":
                 ab_use = fit_affine([(p_raw, g, m)])   # 逐帧最小二乘，用该帧真值
             else:

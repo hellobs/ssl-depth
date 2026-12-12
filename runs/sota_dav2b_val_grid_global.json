@@ -1,0 +1,59 @@
+{
+ "model": "depth-anything/Depth-Anything-V2-Base-hf",
+ "split": "val",
+ "invert": true,
+ "align": "global",
+ "affine": {
+  "a": 0.017840933054685593,
+  "b": 0.05507631599903107
+ },
+ "pixel": {
+  "n_px": 25633460,
+  "absrel_raw": 0.6634938716888428,
+  "absrel_med": 0.9189101457595825,
+  "scale": 0.3536376953125,
+  "d1": 0.07510343902071745,
+  "d1_med": 0.15435820993342295,
+  "rmse": 27.344972610473633
+ },
+ "task": {
+  "n_frame": 1641,
+  "gt_median": 11.03125,
+  "pr_median": 5.886771202087402,
+  "t6": {
+   "hit": 40,
+   "miss": 105,
+   "false": 864,
+   "pass": 632,
+   "recall": 0.27586206896551724
+  },
+  "t9": {
+   "hit": 276,
+   "miss": 0,
+   "false": 1352,
+   "pass": 13,
+   "recall": 1.0
+  },
+  "t12": {
+   "hit": 919,
+   "miss": 0,
+   "false": 722,
+   "pass": 0,
+   "recall": 1.0
+  },
+  "t15": {
+   "hit": 954,
+   "miss": 0,
+   "false": 687,
+   "pass": 0,
+   "recall": 1.0
+  },
+  "t20": {
+   "hit": 1027,
+   "miss": 0,
+   "false": 614,
+   "pass": 0,
+   "recall": 1.0
+  }
+ }
+}

@@ -15,6 +15,10 @@ from pathlib import Path as _Path
 REPO = str(_Path(__file__).resolve().parents[1])
 DATA = str(_Path(_os.environ.get("WM_DATA_ROOT", _Path(__file__).resolve().parents[2] / "wmdata")))
 MICROW = str(_Path(_os.environ.get("WM_CODE_ROOT", _Path(__file__).resolve().parents[2] / "microwm")))
+# 划分文件：包内自带的 v7_split.json 优先，否则用仓库的 runs/v7_split.json
+_SPLIT_LOCAL = _Path(__file__).resolve().parents[1] / "v7_split.json"
+SPLIT_FILE = str(_SPLIT_LOCAL if _SPLIT_LOCAL.exists()
+                  else _Path(__file__).resolve().parents[1] / "runs" / "v7_split.json")
 # ---
 
 import json
@@ -52,9 +56,19 @@ def build(backbone: str, run_dir: str):
     torch.manual_seed(seed)
     if backbone in ("imagenet", "resnet_scratch"):
         bb = ResnetBackbone(backbone == "imagenet").to(dev)
+    elif backbone == "resnet_visdrone":
+        from diag_backbone import load_resnet_visdrone
+        bb = ResnetBackbone(False).to(dev)
+        load_resnet_visdrone(bb)
     elif backbone == "vae2018":
         from diag_backbone import CKPTS, VaeBackbone
         bb = VaeBackbone(CKPTS["vae2018"]).to(dev)
+    elif backbone == "vae12c":
+        from diag_backbone import CKPTS, Vae12Backbone
+        bb = Vae12Backbone(CKPTS["vae12c"]).to(dev)
+    elif backbone == "vae12w":
+        from diag_backbone import CKPTS, Vae12WideBackbone
+        bb = Vae12WideBackbone(CKPTS["vae12w"]).to(dev)
     else:
         from diag_backbone import CKPTS
         bb = JepaBackbone(None if backbone == "scratch" else CKPTS[backbone]).to(dev)
@@ -63,6 +77,10 @@ def build(backbone: str, run_dir: str):
     head.load_state_dict(sd["head"])
     if "proj" in sd and hasattr(bb, "proj"):
         bb.load_state_dict(sd["proj"], strict=False)
+    if "backbone" in sd:
+        # 端到端跑：编码器在训练里变了，head.pt 里存了训练后的骨干权重，
+        # 必须恢复，否则重算用的是原始（未微调）编码器，决策指标与本次训练无关
+        bb.load_state_dict(sd["backbone"], strict=False)
     bb.eval(); head.eval()
     return bb, head, dev
 
@@ -96,44 +114,67 @@ def main():
     ap.add_argument("--index", default=None,
                     help="帧索引，默认 cache/kept_all.json；v5 用 cache/kept_all_v5.json")
     ap.add_argument("--split-file", default=None,
-                    help="划分来源，默认 runs/v4_imagenet/metrics.json；v5 用 runs/v5_split.json")
+                    help="划分来源，默认用随包提供的 v7_split.json（train / test 两键）")
     ap.add_argument("--only-run", default=None,
                     help="只跑 run_dir 含该子串的条目，例如 v5_ 或 v4_")
+    ap.add_argument("--run", default=None,
+                    help="直接指定一个 run 目录（与 --backbone 搭配），"
+                         "用于 v8_* 这类不在内置清单里的新跑")
+    ap.add_argument("--backbone", default=None,
+                    help="骨干名，与 --run 搭配，例如 resnet_scratch / vae12w")
     a = ap.parse_args()
     only = {x.strip() for x in a.only.split(",")} if a.only else None
 
     idx = json.loads(Path(a.index or CACHE).read_text(encoding="utf-8"))
     # 必须用训练时记录的划分：索引后来重建过（补采 9 段、清理 3 段），
     # 现算 split() 会与训练划分不一致，导致训练帧漏进留出集。
-    sp = json.loads(Path(a.split_file or (ROOT / "runs" / "v4_imagenet" / "metrics.json"))
-                    .read_text(encoding="utf-8"))["split"]
+    sp = json.loads(Path(a.split_file or SPLIT_FILE).read_text(encoding="utf-8"))["split"]
     if a.split == "held":
-        eps_all = sorted(set(sp["val"]) | set(sp["test"]))
+        eps_all = sorted(set(sp["test"]))
     else:
         eps_all = sorted(idx["kept"])
+    # 磁盘上确实有帧的航段才留：缺段的 observations 目录不存在，读帧会直接抛错
+    from diag_backbone import ROOTS
+    avail = [e for e in eps_all
+             if any((r / e.split("/")[0] / e.split("/")[1] / "observations").is_dir()
+                    for r in ROOTS)]
+    if len(avail) != len(eps_all):
+        print("  磁盘缺 %d 段，本次跳过：%s"
+              % (len(eps_all) - len(avail),
+                 ", ".join(e for e in eps_all if e not in avail)[:200]))
+        eps_all = avail
     print("%s %d 趟 %d 帧"
           % (a.split, len(eps_all),
              sum(len(idx["kept"][e]) for e in eps_all)), flush=True)
 
-    for backbone, run_dir in [("imagenet", "runs/v4_imagenet"),
-                              ("resnet_scratch", "runs/v4_resnet_scratch"),
-                              ("jepa", "runs/v4_jepa"),
-                              ("jepa_domain", "runs/v4_jepa_domain"),
-                              ("scratch", "runs/v4_scratch"),
-                              # v5：训练集扩到全盘的同一批骨干，val/test 不变
-                              ("imagenet", "runs/v5_imagenet"),
-                              ("resnet_scratch", "runs/v5_resnet_scratch"),
-                              ("scratch", "runs/v5_scratch"),
-                              ("jepa_domain_v5", "runs/v5_jepa_domain"),
-                              ("jepa_domain_v5_g4", "runs/v5_jepa_g4"),
-                              # v7：训练集 375 航段 / 43,271 帧，val/test 与 v5 完全一致
-                              ("imagenet", "runs/v7_imagenet"),
-                              ("resnet_scratch", "runs/v7_resnet_scratch"),
-                              ("scratch", "runs/v7_scratch"),
-                              ("jepa_domain_v7", "runs/v7_jepa_domain_v7"),
-                              ("vae2018", "runs/v7_vae2018")]:
-        if only and backbone not in only:
-            continue
+    if a.run:
+        if not a.backbone:
+            raise SystemExit("--run 需要同时给 --backbone（决定用哪个骨干类重建）")
+        jobs = [(a.backbone, a.run)]
+    else:
+        jobs = [("imagenet", "runs/v4_imagenet"),
+                ("resnet_scratch", "runs/v4_resnet_scratch"),
+                ("jepa", "runs/v4_jepa"),
+                ("jepa_domain", "runs/v4_jepa_domain"),
+                ("scratch", "runs/v4_scratch"),
+                # v5：训练集扩到全盘的同一批骨干，val/test 不变
+                ("imagenet", "runs/v5_imagenet"),
+                ("resnet_scratch", "runs/v5_resnet_scratch"),
+                ("scratch", "runs/v5_scratch"),
+                ("jepa_domain_v5", "runs/v5_jepa_domain"),
+                ("jepa_domain_v5_g4", "runs/v5_jepa_g4"),
+                # v7：训练集 375 航段 / 43,271 帧，val/test 与 v5 完全一致
+                ("imagenet", "runs/v7_imagenet"),
+                ("resnet_scratch", "runs/v7_resnet_scratch"),
+                ("scratch", "runs/v7_scratch"),
+                ("jepa_domain_v7", "runs/v7_jepa_domain_v7"),
+                ("vae2018", "runs/v7_vae2018"),
+                ("vae12c", "runs/v7_vae12c"),
+                ("vae12w", "runs/v7_vae12w")]
+        if only:
+            jobs = [(b, r) for b, r in jobs if b in only]
+
+    for backbone, run_dir in jobs:
         if a.only_run and a.only_run not in run_dir:
             continue
         if not Path(run_dir).exists():

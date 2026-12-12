@@ -17,6 +17,10 @@ from pathlib import Path as _Path
 REPO = str(_Path(__file__).resolve().parents[1])
 DATA = str(_Path(_os.environ.get("WM_DATA_ROOT", _Path(__file__).resolve().parents[2] / "wmdata")))
 MICROW = str(_Path(_os.environ.get("WM_CODE_ROOT", _Path(__file__).resolve().parents[2] / "microwm")))
+# 划分文件：包内自带的 v7_split.json 优先，否则用仓库的 runs/v7_split.json
+_SPLIT_LOCAL = _Path(__file__).resolve().parents[1] / "v7_split.json"
+SPLIT_FILE = str(_SPLIT_LOCAL if _SPLIT_LOCAL.exists()
+                  else _Path(__file__).resolve().parents[1] / "runs" / "v7_split.json")
 # ---
 
 import argparse
@@ -35,7 +39,7 @@ os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 ROOT = Path(f"{REPO}")
-SPLIT = ROOT / "runs/v5_split.json"
+SPLIT = Path(SPLIT_FILE)
 IDX = ROOT / "cache/kept_all_v5.json"
 ROOTS = [Path(p) for p in [
     f"{DATA}/runs", f"{DATA}/runs_batch2", f"{DATA}/runs_batch3",
@@ -205,7 +209,7 @@ def main():
             torch.save({"model": best[1], "epoch": ep + 1}, ROOT / "runs" / (Path(a.out).stem + "_best.pt"))
 
     model.load_state_dict(best[1])
-    p, g, fp_, fg_ = evaluate(model, idx, sp["val"] + sp["test"], dev)
+    p, g, fp_, fg_ = evaluate(model, idx, sp["test"], dev)
     res = {"model": a.model, "finetuned": True, "epochs": a.epochs, "params_m": n_par / 1e6,
            "pixel": pixel_metrics(p, g), "task": task_metrics(fp_, fg_)}
     Path(a.out).write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")

@@ -4,7 +4,7 @@
 - 按 episode 划分 7:1.5:1.5，固定随机种子 0；
 - 只保留 front_depth_valid 有效率 >= 60% 的帧；有效像素且深度落在 [0.5,30] m 才计入损失；
 - 目标为视差 1/d，RGB 归一化到 [-1,1]；
-- 验证集同时报「原始米制」与「中位尺度对齐」两种 AbsRel。
+- 留出评测集同时报「原始米制」与「中位尺度对齐」两种 AbsRel。
 """
 from __future__ import annotations
 
@@ -14,6 +14,9 @@ from pathlib import Path as _Path
 REPO = str(_Path(__file__).resolve().parents[1])
 DATA = str(_Path(_os.environ.get("WM_DATA_ROOT", _Path(__file__).resolve().parents[2] / "wmdata")))
 MICROW = str(_Path(_os.environ.get("WM_CODE_ROOT", _Path(__file__).resolve().parents[2] / "microwm")))
+# 模型定义：优先用包内自带的 src/，否则回落到 WM_CODE_ROOT
+_SRC = _Path(__file__).resolve().parents[1] / "src"
+SRC = str(_SRC if _SRC.is_dir() else _Path(MICROW) / "src")
 # ---
 
 import argparse
@@ -30,7 +33,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
 
-sys.path.insert(0, f"{MICROW}/src")
+sys.path.insert(0, SRC)
 sys.path.insert(0, str(Path(__file__).parent))
 import probe_data as P  # noqa: E402
 from microwm.models.microwm import MicroJEPA  # noqa: E402

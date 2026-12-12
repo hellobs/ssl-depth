@@ -28,7 +28,7 @@
   {
    "id": "fast",
    "shape": "round",
-   "label": "Fast Loop\nMicroJEPA\n5.76-22.67 ms",
+   "label": "Fast Loop\nMicroJEPA\n2.6-15.9 ms",
    "role": "primary",
    "position": {
     "x": 191,

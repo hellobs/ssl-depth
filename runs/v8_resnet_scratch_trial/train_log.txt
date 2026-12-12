@@ -1,0 +1,8 @@
+  [split] 磁盘缺 train 航段 1 段，本次不参与：run_20261117_090638_dea53859/episode_0000
+  [split] 磁盘缺 test 航段 15 段，本次不参与：run_20261117_150827_a4879fab/episode_0000, run_20261117_123257_79afb90c/episode_0001, run_20261117_192130_7e7a9b62/episode_0000, run_20261117_142351_042bff9d/episode_0003, run_20261117_221932_70b453a6/episode_0000, run_20261117_173100_84552ff3/episode_0000, run_20261117_184651_44b3141b/episode_0000,
+[resnet_scratch] train 374 趟 / 43245 帧 | val 14 / 1641 | test 0 / 0
+  输入 192x108，监督目标 192x108
+  trainable: 0.91M (head 0.81M + 投影 0.10M)
+  端到端：编码器 60 个参数组，学习率 1.0e-05（头 1.0e-03）
+  调度：warmup 1000 步 + 余弦退火，总步数 5404
+  ep  1/2 loss 0.0094 | val AbsRel 0.306 d1 0.689 | std 9.8m | 234.7s

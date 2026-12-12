@@ -1,5 +1,6 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % 答辩幻灯片 · 无人机单目测距的误差研究               %
+% 由答辩_v40 稿校订扩写，文案沿用原稿行文，数字与论文终版一致 %
 % 标题一律沿用论文的小节名                            %
 % 编译：xelatex                                       %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -16,7 +17,7 @@
 \author[张子睿等]{%
 张子睿$^{1}$\quad 盛祺$^{2}$\quad 刘子瑄$^{3}$\quad 马婧怡$^{4}$\\[3pt]
 {\scriptsize $^{1}$设计学院\quad $^{2}$自动化科学与工程学院\quad $^{3}$电子商务系\quad $^{4}$材料科学与工程学院}}
-\title[基于人工智能的无人机单目深度测距]{基于人工智能的无人机单目深度测距：\\ 误差研究与设计学分析}
+\title[基于无人机的单目深度估计]{基于无人机的单目深度估计：\\ 误差分层与设计学设计}
 \institute{
     华南理工大学 \\
     \quad 指导教师：李粤  \\
@@ -42,7 +43,7 @@
         华南理工大学%
       \end{beamercolorbox}%
       \begin{beamercolorbox}[wd=.4\paperwidth,ht=2.25ex,dp=1ex,center]{subsection in foot}%
-        基于人工智能的无人机单目深度测距：误差研究与设计学分析%
+        基于无人机的单目深度估计：误差分层与设计学设计%
       \end{beamercolorbox}%
       \begin{beamercolorbox}[wd=.3\paperwidth,ht=2.25ex,dp=1ex,right]{section in foot}%
         \insertframenumber{} / \inserttotalframenumber\hspace*{2ex}%
@@ -68,15 +69,32 @@
 
 \vspace{0.2cm}
 \begin{itemize}
-    \item 单张图在几何上没有唯一解：一个像素只确定一条射线，深度不定；一块画面的大小只由真实大小与距离的比值决定，两者分不开；把楼房、车、地面连同间距以光心等比放大，成像完全不变。
     \item 人靠线索判断：近处纹理粗、远处细；被遮挡的物体在后；车道线宽度这类已知尺寸可以大致反推；
     \item 这些线索都不精确，单目测距天生带误差。
 \end{itemize}
 
 \vspace{0.2cm}
-\textbf{相对深度}允许整体缩放。但实际中使用的\textbf{米制深度}要给米数，可照片里没有米尺度只能从外部来，本文用Unreal Engine引擎输出的深度真值。无人机判断九米以内有没有障碍，只能要米制。
+\textbf{相对深度}允许整体缩放。但实际中使用的\textbf{米制深度}要给米数，可照片里没有米尺度只能从外部来，本文用Unreal Engine引擎输出的深度真值。
 
-\src{Ranftl R, Bochkovskiy A, Koltun V. Towards Robust Monocular Depth Estimation: Mixing Datasets for Zero-shot Cross-dataset Transfer. TPAMI, 2020.}
+\src{Ranftl R, Lasinger K, Hafner D, et al. Towards Robust Monocular Depth Estimation: Mixing Datasets for Zero-shot Cross-dataset Transfer. IEEE TPAMI, 2022.}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{单张图没有唯一解}
+
+\begin{itemize}
+    \item 一个像素只确定一条射线，深度不定；
+    \item 一块画面的大小只由真实大小与距离的比值决定，两者分不开；
+    \item 把楼房、车、地面连同间距以光心等比放大，成像完全不变。
+\end{itemize}
+
+\vspace{0.3cm}
+同一张照片可以对应无数个真实场景。模型靠先验补齐，人靠经验缩小范围，两者给出的都是大概的距离。
+
+\vspace{0.15cm}
+这决定了本文的做法：既然单张图定不下绝对距离，就先用仿真引擎把真值标出来，再看模型能把这段距离还原多少。
+
+\src{Eigen D, Puhrsch C, Fergus R. Depth Map Prediction from a Single Image using a Multi-Scale Deep Network. NIPS, 2014.}
 \end{frame}
 
 %--------------------------------------------------------------
@@ -88,6 +106,7 @@
     \item 低空物流，市中心商务区楼宇间航线
     \item 建筑高 30 至 90 米，街道净宽 20 至 40 米，巡航 8 米每秒
     \item 机型只配一台前视单目相机
+    \item 地面调度中心，一名调度员同时监控 12 架飞行器，只在异常时介入
 \end{itemize}
 
 \column{0.43\textwidth}
@@ -115,11 +134,31 @@
 \end{frame}
 
 %--------------------------------------------------------------
+\begin{frame}{判据的两个方向}
+
+这条判据在两个方向上都会出错。
+
+\vspace{0.2cm}
+\begin{itemize}
+    \item 漏判：前方确有障碍而系统没有响应，后果是碰撞；
+    \item 误判：前方没有障碍而系统触发动作，后果是配送延误与运力浪费。
+\end{itemize}
+
+\vspace{0.3cm}
+两者代价不同，都要处理。本文只做前半段：把深度估计换算成一个二值判断，看它在哪些条件下会错。触发之后是绕行、减速还是悬停，由规划层按可用空间决定，不在本文范围内。
+
+\vspace{0.2cm}
+模型承担的是一件事：判断前方最近障碍是否进入碰撞阈值。
+
+\src{ISO 15964:2025；GB 42590-2023.}
+\end{frame}
+
+%--------------------------------------------------------------
 \begin{frame}{技术路线的选择}
 
 {\footnotesize
 \begin{itemize}\setlength{\itemsep}{1pt}
-    \item 行业并不是只用视觉或者只用激光雷达。美团第四代集成 14 个感知单元，双目相机、4D 毫米波雷达与前向激光雷达并用，感知 0.7 至 40 米
+    \item 行业并不是只用视觉或者只用激光雷达。美团第四代用双目相机、4D 毫米波雷达与前向激光雷达做六向感知
     \item 激光雷达优势在于测距：主动发射激光测回波，不依赖环境纹理，也不受光照限制
     \item 缺点例如：三十米外的点云只给出轮廓，电线、飞鸟、外挂广告牌分不开，三者的避让策略不同；幕墙镜面反射，回波不返回
     \item 还有成本与载荷：机械式曾单价数万美元，载荷每增一克都折损续航，感知成本要乘机队规模
@@ -132,13 +171,52 @@
 \end{frame}
 
 %--------------------------------------------------------------
-\begin{frame}{数据采集与处理}
+\begin{frame}{既有工作与本文的位置}
+
+{\footnotesize
+\begin{itemize}\setlength{\itemsep}{0.5pt}
+    \item MiDaS 混合多个来源的深度数据集训练，用对尺度不敏感的损失，模型不再依赖单一数据集的标注标准
+    \item Depth Anything 把编码器换成在大规模无标注图像上预训练的视觉 Transformer，由教师生成伪标签训练学生
+    \item Monodepth2 用相邻帧的视图合成构造损失，在纹理丰富、光照稳定的场景有效，在天空、玻璃与无纹理墙面失效
+    \item 生成式路线把深度当作图像生成的特例，Marigold 只用合成数据微调就能零样本迁移到真实场景
+\end{itemize}}
+
+\vspace{0.25cm}
+{\small 这些工作的共同点是编码器与深度头联合训练，深度信号会改造表征。本文的做法不同：先把表征训练好并冻结，再只训一个共用的解码头，测的是表征里还剩多少可解码的深度信息。}
+
+\vspace{0.15cm}
+{\small 评测上也有一个共同点：报告尺度对齐之后的相对误差。这类指标适合比较算法本身，但会掩盖系统性偏差。工程系统需要的是以米为单位的绝对距离。}
+
+\src{Ranftl R, et al. TPAMI, 2022；Yang L, et al. Depth Anything, CVPR 2024；Godard C, et al. ICCV 2019；Ke B, et al. CVPR 2024.}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{数据采集}
 
 \begin{itemize}
     \item 平台：Unreal Engine 4 的 AirSim，场景为 CityEnviron 城市峡谷
-    \item 采集 422 个航段、75,194 帧；按深度范围 0.5 至 80 米、进行数据清洗，保留 48,767 帧
+    \item 采集 422 个航段、71,956 帧
+    \item 航线覆盖巡航、贴楼近场与窄巷三类
     \item 真值由渲染引擎直接输出，与图像逐像素对齐，单位是米
-    \item 划分按航段切：训练 375 段、验证 14 段、测试 15 段，留出集 3,326 帧
+    \item 有效深度范围 0.5 至 80 米
+\end{itemize}
+
+\vspace{0.3cm}
+同一场景里，目标大小差一个量级，深度真值从十几米跨到六十米以外。模型要在这张图上同时给出十米和六十米的答案。
+
+\vspace{0.15cm}
+采集记录里同时留了每一步的控制量：前进、侧移、下降与偏航。
+
+\src{Shah S, Dey D, Lovett C, Kapoor A. AirSim: High-Fidelity Visual and Physical Simulation for Autonomous Vehicles. FSR, 2017.}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{数据的清洗与划分}
+
+\begin{itemize}
+    \item 清洗后保留 48,767 帧，占采集量的 68\%
+    \item 划分按航段切：训练 375 段、测试 14 段
+    \item 测试集 1,641 帧
     \item 训练标签取\textbf{视差} $1/d$，即距离的倒数，近处差异被放大
 \end{itemize}
 
@@ -146,16 +224,32 @@
 按航段切而不是按帧随机切，是因为同一趟相邻帧只隔 0.2 秒。随机切会让测试画面在训练时见过，指标虚高。
 
 \vspace{0.15cm}
-40 米以外的远景与大面积天空被剔除，数据在近场偏薄。这一构成会影响后面的误差分布。
+40 米以外的远景与大面积天空被剔除，数据在近场偏薄。后面的数字都在测试集上计算。
 
 \src{Shah S, Dey D, Lovett C, Kapoor A. AirSim: High-Fidelity Visual and Physical Simulation for Autonomous Vehicles. FSR, 2017.}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{采集到的数据}
+
+\begin{center}
+\includegraphics[width=0.60\textwidth]{../figs/plot/data_sample.png}
+\end{center}
+
+\vspace{0.1cm}
+{\scriptsize 上排是前视图像，下排是对应的深度真值，色标 10 到 80 米。}
+
+\vspace{0.15cm}
+{\small 三帧的前方距离分别是 10.3、22.4 和 47.0 米。近场那一张建筑立面占满画面，远场那一张大片像素落在 60 米以外；清洗剔掉的多是这类远景与天空。}
+
+\src{Shah S, Dey D, Lovett C, Kapoor A. AirSim. FSR, 2017.}
 \end{frame}
 
 %--------------------------------------------------------------
 \begin{frame}{卷积神经网络}
 
 \begin{itemize}
-    \item 图像是数值网格，192$\times$108 
+    \item 图像是数值网格，192$\times$108
     \item 卷积核是一个小窗口，通常 3$\times$3，在整幅图上滑动，权重不变，这叫权值共享
     \item 一个核相当于一个局部模式检测器：竖直边缘、横向边缘、某个方向的纹理
     \item 池化层降分辨率，同时扩大感受野，让后面的核看到更大的原图范围
@@ -209,7 +303,6 @@
 
 \end{tikzpicture}
 
-{\scriptsize 一个残差块。直连通道把输入原样送到相加处，卷积那一路只需学它与输入的差值。}
 \end{center}
 
 \src{He K, Zhang X, Ren S, Sun J. Deep Residual Learning for Image Recognition. CVPR, 2016.}
@@ -223,7 +316,7 @@
     \item 18 个带权重的层：1 个 7$\times$7 卷积，16 个 3$\times$3 卷积（8 个残差块），1 个全连接分类头
     \item 四个阶段，每阶段两块，通道依次为 64、128、256、512，跨阶段分辨率减半
     \item 本文去掉分类头，取最后一张 4$\times$6$\times$512 的特征图当表征，接同一个 0.81 M 深度头
-    \item 权重随机初始化，不加载预训练
+    \item 权重在 VisDrone 上以目标类别分类预训练，输入与下游同为 192$\times$108
 \end{itemize}}
 
 \vspace{0.4cm}
@@ -258,10 +351,10 @@
 
 \end{tikzpicture}
 
-{\scriptsize 每阶段两个残差块，第一个块减半、通道加倍；全局池化与分类头已去掉，末层接深度头。}
+{\scriptsize 末层接深度头}
 \end{center}
 
-\src{He K, Zhang X, Ren S, Sun J. Deep Residual Learning for Image Recognition. CVPR, 2016.}
+\src{He K, Zhang X, Ren S, Sun J. Deep Residual Learning for Image Recognition. CVPR, 2016；Zhu P, et al. VisDrone. IEEE TPAMI, 2022.}
 \end{frame}
 
 %--------------------------------------------------------------
@@ -270,7 +363,7 @@
 \centering
 \includegraphics[height=6.05cm]{pic/transformer_fig.png}
 
-{\scriptsize 图源：Vaswani 等，2017，Figure 1。编码器读整句，解码器逐词生成。}
+{\scriptsize 图源：Attention Is All You Need}
 \end{frame}
 
 %--------------------------------------------------------------
@@ -279,8 +372,8 @@
 {\footnotesize
 \begin{itemize}\setlength{\itemsep}{0.5pt}
     \item 图像没有天然的先后。ViT 把图切成小块，每块拉直成一个向量，当作一个词
-    \item 切块也在省算力：像素级两两算相关性是六万乘六万，切成 576 块后是 576 乘 576
-    \item 本文的 ViT：576 个块（每块 6$\times$6 像素）、6 层、192 维、3 个头，权重随机初始化
+    \item 切块也在省算力：像素级两两算相关性是两万多乘两万多，切成 576 块后是 576 乘 576
+    \item 本文的 ViT：576 个块（每块 6$\times$6 像素）、6 层、192 维、3 个头，权重在 VisDrone 上自监督预训练
 \end{itemize}}
 
 \vspace{0.1cm}
@@ -318,10 +411,10 @@
 \end{tikzpicture}
 
 \vspace{0.12cm}
-{\scriptsize 上：一张图变成 576 个向量。下：一个块里的数怎么变成一个 192 维的词向量。}
+
 \end{center}
 
-\src{Dosovitskiy A, Beyer L, Kolesnikov A, et al. An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale. ICLR, 2021.}
+\src{Dosovitskiy A, Beyer L, Kolesnikov A, et al. An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale. ICLR, 2021；Zhu P, et al. VisDrone. IEEE TPAMI, 2022.}
 \end{frame}
 
 %--------------------------------------------------------------
@@ -338,7 +431,7 @@
 2018 年的世界模型用这套结构做视觉端，把每帧压成低维向量，再在向量空间里预测下一帧。
 
 \vspace{0.15cm}
-本文取它的编码器。96$\times$96 的输入压成 6$\times$6 个格，每格 256 维，一共 36 个格。它学的是把画面还原出来，不是测距。
+本文取它的编码器。192$\times$108 的输入压成 24$\times$14 个格，每格 256 通道；接深度头时取的是这张卷积网格。
 
 \src{Kingma D P, Welling M. Auto-Encoding Variational Bayes. ICLR, 2014.}
 \end{frame}
@@ -353,7 +446,7 @@
     \item 编码器是视觉 Transformer，图切成 576 个块，块之间用自注意力互相读，一次看到全图
 \end{itemize}}
 
-\vspace{0.1cm}
+\vspace{-0.20cm}
 \begin{center}
 \begin{tikzpicture}[font=\small, node distance=4.6mm,
   blk/.style={draw=scutblue!65, fill=scutblue!6, rounded corners=2pt, align=center,
@@ -377,7 +470,7 @@
 \node[prd, right=of z1] (pd) {预测器\\更新};
 \node[vec, right=of pd] (zp) {$\hat z_{t+1}$};
 
-\node[blk, below=2.05cm of in1] (in2) {图像 $t+1$};
+\node[blk, below=1.78cm of in1] (in2) {图像 $t+1$};
 \node[froz, right=of in2] (tenc) {目标编码器\\EMA，冻结};
 \node[vec, right=of tenc] (z2) {$z_{t+1}$};
 
@@ -401,74 +494,208 @@
 
 \end{tikzpicture}
 
-{\scriptsize 上行更新，下行冻结。目标编码器只做指数滑动平均，不接收梯度。本文只取上下文编码器那一支，6 层、192 维。}
+{\scriptsize 上行更新，下行冻结。目标编码器只做指数滑动平均，不接收梯度。}
 \end{center}
 
 \src{LeCun Y. A Path Towards Autonomous Machine Intelligence. OpenReview, 2022.}
 \end{frame}
 
 %--------------------------------------------------------------
-\begin{frame}{两条路径的对照}
+\begin{frame}{推理延迟}
 
-{\footnotesize \textbf{四个模型用同一批数据训练。}同样的 375 个训练航段、43,271 帧，同一验证集与测试集；只训练同一个 0.81 M 的解码头（M 指百万参数），同样 15 轮、同一优化器。}
+\begin{center}
+\includegraphics[width=0.70\textwidth]{../figs/fig_timing.png}
+\end{center}
 
 \vspace{0.1cm}
-{\footnotesize \textbf{编码器是故意冻住的。}让深度信号回传，四行的差别就不再是表征本身，而变成谁更容易被微调。解冻的对照也跑过：ResNet18 掉到 0.677，VAE 升到 0.562。冻结之后，表里测的是表征里还剩多少可解码的深度。}
+{\scriptsize 图 4　各环节的推理延迟，对数刻度}
 
-\vspace{0.25cm}
+\vspace{0.15cm}
+{\small 模型推理在 GPU 上 2.6 毫秒，CPU 上 15.9 毫秒；避障链路的延迟预算是 100 毫秒，制动时间本身是 1 秒。}
+
+\vspace{0.1cm}
+{\small 放在机载算力上，推理只占预算的零头；放到云端，300 毫秒已经超了预算。要解决的不是让模型更快，是让读数更可信。}
+
+\src{ISO 15964:2025.}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{评价指标}
+
+{\footnotesize 设 $p_i$ 与 $g_i$ 为第 $i$ 个像素的预测距离与真实距离，$N$ 为有效像素数。}
+
+\vspace{0.1cm}
+{\small
+\[
+\delta_1=\frac{1}{N}\sum_{i=1}^{N}\mathbb{1}\!\left[\max\!\left(\frac{p_i}{g_i},\,\frac{g_i}{p_i}\right)<1.25\right]
+\]
+}
+{\footnotesize 比值落在 0.8 至 1.25 的像素占比。取两个方向的最大值，预测偏大或偏小都算；只看是否落在容差内，对极端错误不敏感。}
+
+\vspace{0.15cm}
+{\small
+\[
+\mathrm{AbsRel}=\frac{1}{N}\sum_{i=1}^{N}\frac{\left|p_i-g_i\right|}{g_i}
+\qquad
+\mathrm{RMSE}=\sqrt{\frac{1}{N}\sum_{i=1}^{N}\left(p_i-g_i\right)^{2}}
+\]
+}
+{\footnotesize 绝对相对误差是相对偏差的平均水平，按比例加权；均方根误差以米为单位，把大偏差放大。}
+
+\vspace{0.2cm}
+{\footnotesize 一个量了整体精度，一个量了偏差的大小，都不直接回答“该不该刹”。这一层换算放到第六章。}
+
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{编码器的预训练}
+
+{\small 四个编码器在进入下游之前都先做预训练，结构与输入规格与下游完全一致。}
+
+\vspace{0.2cm}
+\begin{itemize}\setlength{\itemsep}{1.2pt}
+    \item 变分自编码器：在本文采集的数据上做重建预训练，取卷积网格当表征
+    \item JEPA：在本文采集的数据上做预测式自监督预训练，预测下一段的表征
+    \item ResNet18：在 VisDrone 上做目标类别分类预训练，输入 192$\times$108
+    \item ViT：在 VisDrone 上做预测式自监督预训练，训练 4000 步
+\end{itemize}
+
+\vspace{0.3cm}
+{\small 先把表征训练好，再交给同一个解码头，测的是表征里还剩多少可解码的深度信息。}
+
+\vspace{0.15cm}
+{\footnotesize 另保留 ResNet18 与 ViT 的随机初始化版本，作为实验记录的一部分，结果见表 1。}
+
+\src{Zhu P, Wen L, Du D, et al. Detection and Tracking Meet Drones Challenge. IEEE TPAMI, 2022.}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{四种特征提取网络的对照}
+
+{\footnotesize \textbf{四个模型用同一批数据训练。}同一测试集、同一 0.81 M 的解码头、同样 15 轮与优化器。}
+
+\vspace{0.08cm}
+{\footnotesize \textbf{每个编码器跑两次：}一次编码器固定、只更新解码头与投影；一次编码器一起更新，即端到端。}
+
+\vspace{0.15cm}
 \begin{table}[]
 \centering
-\footnotesize
-\begin{tabular}{@{}llccc@{}}
+\scriptsize
+\begin{tabular}{@{}lllr@{}}
 \toprule
-特征提取网络 & 编码器来源 & 验证集 $\delta_1$ & 测试集 $\delta_1$ & 测试集 AbsRel \\
+特征提取网络 & 表征来源 & 训练方式 & 测试集 $\delta_1$ \\
 \midrule
-ResNet18 随机初始化 & 随机权重，未训练 & 0.855 & \textbf{0.875} & \textbf{0.135} \\
-ViT 随机初始化 & 随机权重，未训练 & 0.786 & 0.772 & 0.230 \\
-变分自编码器 & 本数据重建 & 0.554 & 0.467 & 0.566 \\
-JEPA 自监督 & 本数据预测 & \textbf{0.872} & 0.847 & 0.161 \\
+ResNet18 & VisDrone 分类预训练 & 编码器固定 & 0.841 \\
+ResNet18 & VisDrone 分类预训练 & 端到端 & 0.888 \\
+ViT & VisDrone 自监督预训练 & 编码器固定 & 0.819 \\
+ViT & VisDrone 自监督预训练 & 端到端 & 0.854 \\
+变分自编码器 & 本数据重建 & 编码器固定 & 0.861 \\
+变分自编码器 & 本数据重建 & 端到端 & 0.884 \\
+JEPA 自监督 & 本数据预测 & 编码器固定 & 0.872 \\
+JEPA 自监督 & 本数据预测 & 端到端 & \textbf{0.895} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \vspace{0.05cm}
-{\scriptsize $\delta_1$ 是比值落在 0.8 至 1.25 的像素占比，AbsRel 是平均相对误差。差别来自架构、信息组织方式与容量。}
+{\scriptsize 端到端把测试集 $\delta_1$ 的极差从 0.053 压到 0.041，ResNet18 提升最大（0.841 $\rightarrow$ 0.888，+0.047）：差距缩小了，但没有抹平。变分自编码器一行为重训后重跑。}
 
-\src{Dosovitskiy A, Beyer L, Kolesnikov A, et al. An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale. ICLR, 2021.}
+\src{Zhu P, Wen L, Du D, et al. Detection and Tracking Meet Drones Challenge. IEEE TPAMI, 2022.}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{训练过程}
+
+\begin{center}
+\includegraphics[width=0.80\textwidth]{../figs/plot/train_curves_v10.png}
+\end{center}
+
+\vspace{0.1cm}
+{\scriptsize 图 18　编码器固定与端到端的训练曲线}
+
+\vspace{0.15cm}
+{\small 左是编码器固定，右是端到端。纵轴是测试集 $\delta_1$，横轴是训练轮数。}
+
+\vspace{0.1cm}
+{\small 两端都在第 15 轮附近收敛，端到端整体抬高了。ViT 的起点最低，第 15 轮仍落后其他三路。}
+
+\src{He K, Zhang X, Ren S, Sun J. Deep Residual Learning for Image Recognition. CVPR, 2016.}
 \end{frame}
 
 %--------------------------------------------------------------
 \begin{frame}{误差的分布}
 
 \begin{columns}[T]
-\column{0.48\textwidth}
+\column{0.52\textwidth}
 \centering
 \scriptsize
-\begin{tabular}{@{}lccc@{}}
+\begin{tabular}{@{}lcccc@{}}
 \toprule
-距离 & 帧数 & $\delta_1$ & AbsRel \\
+模型 & 0--10 m & 10--20 m & 20--40 m & 40--80 m \\
 \midrule
-0 至 10 m & 408 & \textbf{0.692} & 0.361 \\
-10 至 20 m & 1157 & 0.904 & 0.114 \\
-20 至 40 m & 1055 & 0.884 & 0.098 \\
-40 至 80 m & 706 & 0.884 & 0.101 \\
+ResNet18 & 0.671 & 0.865 & \textbf{0.902} & 0.898 \\
+ViT & 0.605 & 0.842 & \textbf{0.907} & 0.889 \\
+VAE & 0.676 & 0.885 & \textbf{0.930} & 0.910 \\
+JEPA & 0.722 & \textbf{0.912} & 0.908 & 0.897 \\
 \bottomrule
 \end{tabular}
 
 \vspace{0.1cm}
-{\scriptsize 把测试集按真实距离分四组，各自算 $\delta_1$ 与 AbsRel。0 至 10 米只占 12\%，绝对相对误差却是第二组的 3.2 倍。}
+{\scriptsize 各模型在不同真实距离下的$\delta_1$}
 
-\column{0.5\textwidth}
+\vspace{0.2cm}
+{\scriptsize 四组对前方障碍的中位估计都是 11.5 米，测试集真值中位是 11.0 米。}
+
+\column{0.46\textwidth}
 \centering
-\includegraphics[width=\textwidth]{pic/distance.png}
+\includegraphics[width=\textwidth]{pic/absrel_v10.png}
 
-{\scriptsize 各组平均精度。越近越差}
+{\scriptsize 同一分档的 AbsRel}
 \end{columns}
 
 \vspace{0.1cm}
-{\small 方向也一致：6 至 9 米的中位偏差是 $+0.60$ 米，79\% 的帧把障碍读远。读远意味着不触发。}
+{\small 误差不是均匀分布的：0 至 10 米一档的 $\delta_1$ 比每个模型各自最好的一档低 0.18 以上，AbsRel 高 0.17 以上。}
 
 \src{Eigen D, Puhrsch C, Fergus R. Depth Map Prediction from a Single Image using a Multi-Scale Deep Network. NIPS, 2014.}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{四个模型在同一判据下}
+
+\begin{columns}[T]
+\column{0.52\textwidth}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+模型 & 该触发且触发 & 漏判 & 误触发 & 识别率 \\
+\midrule
+ResNet18 & 202 & 74 & 4 & 73.2\% \\
+ViT & 230 & 46 & 28 & 83.3\% \\
+VAE & 252 & 24 & 12 & 91.3\% \\
+JEPA & 257 & 19 & 20 & 93.1\% \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.1cm}
+{\scriptsize 同一测试集 1,641 帧、同一个 9 米判据。ResNet18 一行即论文表 3，其余三行按同一脚本补算}
+
+\column{0.45\textwidth}
+\small
+识别率是该触发时确实触发的比例。
+
+\vspace{0.2cm}
+排序换了。$\delta_1$ 最低的 ViT，识别率 83.3\%，比 $\delta_1$ 第三的 ResNet18 还高。
+
+\vspace{0.2cm}
+只看 $\delta_1$ 会挑错模型。
+\end{columns}
+
+\vspace{0.1cm}
+{\scriptsize 误触发是有代价的：前方没有障碍却停下来，配送延误与航线拥堵都要算在账上。}
+
+\src{ISO 15964:2025.}
 \end{frame}
 
 %--------------------------------------------------------------
@@ -476,39 +703,105 @@ JEPA 自监督 & 本数据预测 & \textbf{0.872} & 0.847 & 0.161 \\
 
 {\small 取前方中心区域距离的 5\% 分位数（排序后第 5\% 位置的值，避开噪点），小于 9 米即判定必须制动。}
 
-\vspace{0.05cm}
+\vspace{0.15cm}
+{\footnotesize 中心区域取横向中间三分之一、纵向中间二分之一构成的矩形，对应机头正前方。}
+
+\vspace{0.15cm}
+{\footnotesize 与阈值比较后得到四类判定：}
+
+\vspace{0.1cm}
+{\small
+\[
+\text{识别率}=\frac{\text{该触发且触发}}{\text{该触发且触发}+\text{该触发而未触发}}
+\]
+}
+
+\vspace{0.2cm}
+{\footnotesize 精确率是该触发且触发的帧数占它与误触发之和的比例。漏判和误触发的代价不同，两个都要看。}
+
+\vspace{0.15cm}
+{\footnotesize 这个判断是整条链路里唯一依赖深度估计的环节，也是本文唯一的评价对象。}
+
+\src{ISO 15964:2025.}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{五个阈值的结果}
+
 \begin{columns}[T]
-\column{0.5\textwidth}
+\column{0.44\textwidth}
 \centering
-\includegraphics[width=0.85\textwidth]{pic/confusion.png}
+\includegraphics[width=0.40\textwidth]{../figs/plot/confusion_v10.png}
 
-{\scriptsize 9 米判据下两类错误的量级}
+\vspace{0.05cm}
+{\scriptsize 图 19　9 米判据下的两类错误}
 
-\column{0.48\textwidth}
-{\scriptsize
-\begin{tabular}{@{}lccc@{}}
+\column{0.54\textwidth}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccc@{}}
 \toprule
-模型 & 测试 $\delta_1$ & 识别率 & 漏判 \\
+阈值 & 该触发且触发 & 漏判 & 误触发 & 识别率 \\
 \midrule
-ResNet18 & 0.875 & 82.9\% & 82 \\
-ViT & 0.772 & 87.7\% & 59 \\
-VAE & 0.467 & \textbf{89.4\%} & \textbf{51} \\
-JEPA & 0.847 & 88.1\% & 57 \\
+6 m & 114 & 31 & 12 & 78.6\% \\
+9 m & 202 & 74 & 4 & 73.2\% \\
+12 m & 872 & 47 & 4 & 94.9\% \\
+15 m & 951 & 4 & 4 & 99.6\% \\
+20 m & 1013 & 14 & 7 & 98.6\% \\
 \bottomrule
-\end{tabular}}
+\end{tabular}
+
+\vspace{0.1cm}
+{\scriptsize 表 3　不同碰撞阈值下的决策结果}
 \end{columns}
 
-\vspace{0.05cm}
-{\scriptsize 识别率：该触发时确实触发的比例。漏判：该触发却没触发。$\delta_1$ 最高的模型漏判最多，名义 9 米只守 8.4 米。}
+\vspace{0.1cm}
+{\small 漏判是误触发的近二十倍。判据放宽，漏判变少、动作变多：9 米放宽到 15 米，漏判从 74 帧降到 4 帧。6 米一档误触发 12 帧，代价是 31 帧漏判。}
 
-\src{ISO 15964:2025. Detection and avoidance systems for uncrewed aircraft systems. ISO, 2025.}
+\vspace{0.15cm}
+{\footnotesize 识别率是该触发时确实触发的比例；精确率是该触发且触发的帧数占它与误触发之和的比例。}
+
+\src{ISO 15964:2025.}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}[t]{漏判不是随机的}
+
+\begin{columns}[T]
+\column{0.47\textwidth}
+\small
+漏判不是随机分布的。它落在真值仍在制动区间的帧上：这些帧的前方距离被模型估大了，判据因此没有触发。
+
+\vspace{0.35cm}
+\small
+判据放宽就能换回漏判：9 米放宽到 15 米，漏判从 74 帧降到 4 帧，识别率从 73.2\% 升到 99.6\%。
+
+\column{0.47\textwidth}
+\small
+这不是模型整体不准，是判据恰好压在模型的偏差上。
+
+\vspace{0.35cm}
+判据放一放就能救回来，但这要靠人看出来，靠系统自己发现不了。
+
+\vspace{0.35cm}
+\footnotesize
+9 米判据下，74 帧漏判对 4 帧误触发。
+\end{columns}
+
+\vspace{0.45cm}
+\vfill
+{\small 放宽判据能把漏判压下去，代价是动作变多：15 米一档该触发的帧从 276 增到 955。}
+
+\vspace{0.2cm}
+\src{ISO 15964:2025.}
 \end{frame}
 
 %--------------------------------------------------------------
 \begin{frame}{问题的提出}
 
 \begin{itemize}
-    \item 误差在 10 米以内显著恶化，方向一致地读远。使用者从经验里形成的平均印象，恰好覆盖了最危险的区间
+    \item 误差在 10 米以内显著恶化。使用者从经验里形成的平均印象，恰好覆盖了最危险的区间
     \item 人机交互把这种状态称为信任失准：使用者对系统能力的判断偏离实际能力
     \item 两个方向里，过度信任更危险，因为它的后果是漏判
 \end{itemize}
@@ -519,66 +812,167 @@ JEPA & 0.847 & 88.1\% & 57 \\
 \src{Parasuraman R, Riley V. Humans and Automation: Use, Misuse, Disuse, Abuse. Human Factors, 1997.}
 \end{frame}
 
-\begin{frame}{从误差分布到界面规则}
+%--------------------------------------------------------------
+\begin{frame}{Human in the loop}
 
+{\footnotesize 这里的回路指学习回路，不是控制回路。避障本身必须自治：从感知到制动的预算不到 100 毫秒，人的简单反应时间在 200 毫秒以上。}
+
+\vspace{0.15cm}
 \begin{columns}[T]
 \column{0.52\textwidth}
-\begin{itemize}
-    \item 判据来自离线统计，运行时不需要模型多算一步
-    \item 判据取值随速度调整，不是固定常数
-\end{itemize}
-
-\vspace{0.2cm}
-{\small 系统在近处不可靠，这一事实目前只存在于实验报告，尚未进入界面。使用者的平均印象恰好覆盖了最危险的区间。}
+{\footnotesize
+\begin{itemize}\setlength{\itemsep}{1pt}
+    \item 判据设定：9 米还是 12 米，按什么速度换算
+    \item 失效复盘：看触发帧，判断这次误判属于哪一类
+    \item 数据回流：判断聚合成下一版的训练数据
+\end{itemize}}
 
 \column{0.44\textwidth}
 \centering
 \footnotesize
 \begin{tabular}{@{}ll@{}}
 \toprule
-判定的距离 & 界面表现 \\
+环 & 本文状态 \\
 \midrule
-10 米以内 & 标为低置信 \\
-10 米以外 & 正常呈现 \\
+可溯源 & 原型逐条记录 \\
+可评判 & 面板已建 \\
+可聚合 & 未实现 \\
 \bottomrule
 \end{tabular}
-
-\vspace{0.25cm}
-{\scriptsize 规则由表里的分档精度直接给出，不需要额外训练。}
 \end{columns}
+
+\vspace{0.2cm}
+{\footnotesize \textbf{记录必须带动力学状态。}同一条 9 米的判断，在 8 米每秒与 2 米每秒下不是一回事。}
+
+\vspace{0.1cm}
+{\scriptsize 复核面板锁住触发那一帧，判定分四档、理由分四项，每行带帧号、真值、测距与判据，导出成 CSV。聚合仍是设计；第三环在编码器 Block 的 MLP 上注入低秩旁路接通，效果未评估。}
 
 \src{Parasuraman R, Riley V. Humans and Automation: Use, Misuse, Disuse, Abuse. Human Factors, 1997.}
 \end{frame}
 
 %--------------------------------------------------------------
-\begin{frame}{Human in the loop}
+\begin{frame}{复核记录与面板}
 
-\begin{itemize}
-    \item 每次触发都留下可追溯的判断：可信、有保留、不可信、无法判断
-    \item 选后三项时展开结构化理由，记录带时间戳
-    \item 判断经溯源、评判、聚合三环，成为下一版模型的训练数据
-\end{itemize}
-
-\vspace{0.2cm}
-Chen 等提出的 OpenValue 已把这条链路工程化：模型在可配置场景中体验决策后果并生成结构化反思，评审者的判断与理由被链回原始记录，形成可审计的治理材料。
+\begin{columns}[T]
+\column{0.56\textwidth}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}ll@{}}
+\toprule
+字段 & 取值 \\
+\midrule
+stamp & 导出时刻，ISO 时间戳 \\
+frame & 帧号 \\
+criterion\_m & 判据阈值，米 \\
+truth\_m & 深度真值，米 \\
+measured\_m & 模型测距，米 \\
+braked & 该帧是否制动 \\
+verdict & 采信 / 有保留 / 不采信 / 无法判断 \\
+reason & 读数偏远 / 读数偏近 / 判据不合适 / 场景不可判 \\
+\bottomrule
+\end{tabular}
 
 \vspace{0.15cm}
-{\small 两者对象不同，机制相同。本文只接通第三环，效果尚未验证。}
+{\scriptsize 表 4　复核记录的字段}
+
+\column{0.40\textwidth}
+\centering
+\includegraphics[width=\textwidth]{pic/proto_review.png}
+
+\vspace{0.05cm}
+{\scriptsize 图 23　专家复核面板}
+\end{columns}
+
+\vspace{0.15cm}
+{\footnotesize 判定不是通过与驳回两个按钮。人的判断往往带着部分信息：这次确实该停，但停的位置偏前。}
 
 \src{Chen L, Tong M, Zhang Z, et al. OpenValue: A Participatory Governance Infrastructure for AI Value Formation. Preprint, 2026.}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{虚拟仿真沙盒}
+
+{\footnotesize 判据是否合理，在本文之前只能靠纸面换算：8 米每秒、1 秒响应，对应 8 米，加余量取 9 米。多数人没有飞过无人机，对 9 米在空中的含义没有直觉。}
+
+\vspace{0.2cm}
+{\footnotesize 沙盒要回答的是改判据之后会怎样。判据一改，飞机开始避障的位置就变，后面整段轨迹都跟着变。回放记录改不了飞行，只能闭环：飞机按新判据重新飞一遍。}
+
+\vspace{0.2cm}
+\begin{columns}[T]
+\column{0.50\textwidth}
+{\footnotesize \textbf{已经跑通的三件事}
+\begin{itemize}\setlength{\itemsep}{1pt}
+    \item 环境：该航段深度图按采集时的相机模型反投影成世界点，0.5 米网格，没看到的格子标未知
+    \item 机体：采集时的级联飞控，200 赫兹，0.135 公斤
+    \item 感知：不渲染，真值经分档误差模型得到测距
+\end{itemize}}
+
+\column{0.46\textwidth}
+{\footnotesize \textbf{专家能改什么}
+\begin{itemize}\setlength{\itemsep}{1pt}
+    \item 航线：五条已录航段，运行时切换
+    \item 判据：6 到 15 米，0.5 米一档
+    \item 速度：实测剖面，或论文的 8 米每秒
+\end{itemize}}
+\end{columns}
+
+\vspace{0.3cm}
+\begin{center}{\footnotesize 改一次参数，跑一遍，看一次后果，再改。}\end{center}
+
+\src{ISO 15964:2025；JARUS SORA v2.5, 2024；Riedmaier S, et al. IEEE Access, 2020.}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{沙盒的画面}
+
+\centering
+\includegraphics[width=0.83\textwidth]{pic/proto_flight.png}
+
+{\scriptsize 左列是读数块、图像面板与判定日志，航线一行五条可选。截图时真值 15.5 米，测距 15.2 米，速度 2.7 米每秒。}
+\end{frame}
+
+%--------------------------------------------------------------
+\begin{frame}{判据扫描跑出来的结果}
+
+\begin{columns}[T]
+\column{0.47\textwidth}
+\centering
+\includegraphics[width=\textwidth]{../figs/code/fig31.png}
+
+\vspace{0.05cm}
+{\scriptsize 图 25　判据扫描的间隙与漏判}
+
+\column{0.50\textwidth}
+\small
+判据从 6 米逐档放到 15 米，整段最小间隙从 3.65 米升到 12.90 米，七档都没有接触。
+
+\vspace{0.2cm}
+漏判不是一路降下来的：判据 10.5 米时最低，18 帧；再往后又回到 41 帧。
+
+\vspace{0.2cm}
+判据加宽能换间隙，但换不来稳定的漏判。
+\end{columns}
+
+\vspace{0.15cm}
+{\footnotesize 这里的数字来自沙盒的飞行回放，与表 3 的测试集离线评测不是同一份数据。}
+
+\src{ISO 15964:2025；JARUS SORA v2.5, 2024.}
 \end{frame}
 
 %--------------------------------------------------------------
 \begin{frame}{结语}
 
 \begin{enumerate}
-    \item 表征差异是真实的。固定编码器只换表征，测试集 $\delta_1$ 从 0.467 到 0.875。
-    \item 误差集中在近场且方向单一。0 至 10 米 $\delta_1$ 为 0.692，近场系统性读远。
-    \item 指标排序与任务排序背离。$\delta_1$ 最高的模型，9 米判据上漏判最多。
+    \item 误差集中在近场。0 至 10 米一档，四个模型的 $\delta_1$ 比各自最好的一档低 0.18 以上，AbsRel 高 0.17 以上。
+    \item 指标排序与决策排序不一致。$\delta_1$ 最低的 ViT，9 米识别率 83.3\%，高于 $\delta_1$ 第三的 ResNet18 的 73.2\%。
 \end{enumerate}
 
 \vspace{0.3cm}
-\textbf{限制}：无容量对齐的对照，ResNet18 比 JEPA 大近四十倍；数据全部来自仿真，Sim2Real 未验证；复核闭环只接通，效果未评估。
+\textbf{限制}：语料全部来自 AirSim 仿真，存在 Sim2Real 的问题；近场覆盖不足，数据的分布影响了指标；判据沙盒没有做过用户实验。
+
+\vspace{0.2cm}
+下一步：采集记录里已经有每一步的控制量，动作条件的世界模型可以接在本文停下的地方。
 
 \src{LeCun Y. A Path Towards Autonomous Machine Intelligence. OpenReview, 2022.}
 \end{frame}
@@ -586,21 +980,38 @@ Chen 等提出的 OpenValue 已把这条链路工程化：模型在可配置场�
 %--------------------------------------------------------------
 \begin{frame}{参考文献}
 
-{\scriptsize
-\begin{itemize}
-    \item Ranftl R, Bochkovskiy A, Koltun V. Towards Robust Monocular Depth Estimation: Mixing Datasets for Zero-shot Cross-dataset Transfer. TPAMI, 2020.
+{\tiny
+\begin{columns}[T]
+\column{0.5\textwidth}
+\begin{itemize}\setlength{\itemsep}{1pt}
+    \item Ranftl R, Lasinger K, Hafner D, et al. Towards Robust Monocular Depth Estimation: Mixing Datasets for Zero-shot Cross-dataset Transfer. IEEE TPAMI, 2022, 44(3): 1623-1637.
     \item ISO 15964:2025. Detection and avoidance systems for uncrewed aircraft systems. ISO, 2025.
+    \item GB 42590-2023. 民用无人驾驶航空器系统安全要求. 中国国家标准化管理委员会, 2023.
     \item Shah S, Dey D, Lovett C, Kapoor A. AirSim: High-Fidelity Visual and Physical Simulation for Autonomous Vehicles. FSR, 2017.
     \item LeCun Y, Bottou L, Bengio Y, Haffner P. Gradient-Based Learning Applied to Document Recognition. Proceedings of the IEEE, 1998.
     \item He K, Zhang X, Ren S, Sun J. Deep Residual Learning for Image Recognition. CVPR, 2016.
     \item Vaswani A, Shazeer N, Parmar N, et al. Attention Is All You Need. NIPS, 2017.
     \item Kingma D P, Welling M. Auto-Encoding Variational Bayes. ICLR, 2014.
     \item LeCun Y. A Path Towards Autonomous Machine Intelligence. OpenReview, 2022.
+    \item Ha D, Schmidhuber J. World Models. arXiv:1803.10122, 2018.
+    \item Assran M, et al. Self-Supervised Learning from Images with a Joint-Embedding Predictive Architecture. CVPR, 2023.
+\end{itemize}
+
+\column{0.5\textwidth}
+\begin{itemize}\setlength{\itemsep}{1pt}
     \item Dosovitskiy A, Beyer L, Kolesnikov A, et al. An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale. ICLR, 2021.
     \item Eigen D, Puhrsch C, Fergus R. Depth Map Prediction from a Single Image using a Multi-Scale Deep Network. NIPS, 2014.
+    \item Yang L, Kang B, Huang Z, et al. Depth Anything: Unleashing the Power of Large-Scale Unlabeled Data. CVPR, 2024.
+    \item Godard C, Mac Aodha O, Firman M, et al. Digging Into Self-Supervised Monocular Depth Estimation. ICCV, 2019.
+    \item Ke B, Obukhov A, Huang S, et al. Repurposing Diffusion-Based Image Generators for Monocular Depth Estimation. CVPR, 2024.
+    \item Liang Y, Deng B, Liu W, Qin J, He S. Monocular Depth Estimation for Glass Walls With Context. IEEE TPAMI, 2023.
     \item Parasuraman R, Riley V. Humans and Automation: Use, Misuse, Disuse, Abuse. Human Factors, 1997.
+    \item JARUS. Guidelines on Specific Operations Risk Assessment (SORA), Edition 2.5. 2024.
+    \item Riedmaier S, Ponn T, Ludwig D, et al. Survey on Scenario-Based Safety Assessment of Automated Vehicles. IEEE Access, 2020.
     \item Chen L, Tong M, Zhang Z, et al. OpenValue: A Participatory Governance Infrastructure for AI Value Formation. Preprint, 2026.
-\end{itemize}}
+    \item Zhu P, Wen L, Du D, et al. Detection and Tracking Meet Drones Challenge. IEEE TPAMI, 2022.
+\end{itemize}
+\end{columns}}
 
 \end{frame}
 

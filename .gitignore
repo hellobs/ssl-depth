@@ -69,5 +69,46 @@ runs/pure_train_runs_v4.txt
 cache/kept.json
 cache/kept80.json
 
+# docx 构建目录：只入库脚本（脚本已改为仓库相对路径），构建产物不入库
+paper/_docx/*
+!paper/_docx/*.py
+
+# 本地归档与旧版快照
+old/
+archive/
+小论文+小白学人工智能+张子睿等4人_旧版快照20261210/
+
+# 打包副本：由脚本重建即可，zip 本身已忽略
+submission/
+submission_20261210/
+
+# 课程附件里的他人满分作业，公开仓库不再分发
+【ykt主观题附件】*.pdf
+
+# 冒烟测试残留
+runs/_smoke*
+runs/*smoke*/
+
+# LaTeX 中间文件（补充）
+*.fdb_latexmk
+*.fls
+*.xdv
+
+# 答辩稿的历史版本与导出副本（只保留 main.tex / main.pdf / pic/）
+paper/slides/main_v*.tex
+paper/slides/main_v*.pdf
+paper/slides/答辩_v*.pdf
+paper/slides/*.fdb_latexmk
+paper/slides/*.fls
+paper/slides/*.xdv
+paper/slides/k*.png
+paper/slides/m*.png
+paper/slides/s*.png
+paper/答辩_v*.pdf
+paper/pp-*.png
+
+# Word 锁文件
+~$*
+
 # 由复核记录生成，含本机路径
 cache/loop_labels.jsonl

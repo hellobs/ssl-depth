@@ -1,0 +1,24 @@
+  [split] 磁盘缺 train 航段 1 段，本次不参与：run_20261117_090638_dea53859/episode_0000
+  [split] 磁盘缺 test 航段 15 段，本次不参与：run_20261117_150827_a4879fab/episode_0000, run_20261117_123257_79afb90c/episode_0001, run_20261117_192130_7e7a9b62/episode_0000, run_20261117_142351_042bff9d/episode_0003, run_20261117_221932_70b453a6/episode_0000, run_20261117_173100_84552ff3/episode_0000, run_20261117_184651_44b3141b/episode_0000,
+[jepa] train 374 趟 / 43245 帧 | val 14 / 1641 | test 0 / 0
+  loaded 215/231 tensors (step 4000); 未命中 16 个，前 3: ['predictor.act_proj.0.weight', 'predictor.act_proj.0.bias', 'predictor.act_proj.2.weight']
+  tokens 18x32 = 576
+  输入 192x108，监督目标 192x108
+  trainable: 0.81M (head 0.81M + 投影 0.00M)
+  端到端：编码器 77 个参数组，学习率 1.0e-05（头 1.0e-03）
+  ep  1/15 loss 0.0203 | val AbsRel 0.529 d1 0.565 | std 13.8m | 529.4s
+  ep  2/15 loss 0.0161 | val AbsRel 0.423 d1 0.639 | std 15.8m | 522.7s
+  ep  3/15 loss 0.0262 | val AbsRel 0.350 d1 0.695 | std 14.7m | 524.4s
+  ep  4/15 loss 0.0132 | val AbsRel 0.352 d1 0.719 | std 16.8m | 535.4s
+  ep  5/15 loss 0.0086 | val AbsRel 0.300 d1 0.738 | std 13.3m | 518.4s
+  ep  6/15 loss 0.0178 | val AbsRel 0.264 d1 0.767 | std 15.8m | 509.3s
+  ep  7/15 loss 0.0101 | val AbsRel 0.210 d1 0.801 | std 14.8m | 514.0s
+  ep  8/15 loss 0.0083 | val AbsRel 0.189 d1 0.827 | std 15.0m | 387.4s
+  ep  9/15 loss 0.0090 | val AbsRel 0.173 d1 0.830 | std 14.4m | 270.9s
+  ep 10/15 loss 0.0070 | val AbsRel 0.163 d1 0.841 | std 14.5m | 268.5s
+  ep 11/15 loss 0.0082 | val AbsRel 0.162 d1 0.847 | std 14.4m | 266.3s
+  ep 12/15 loss 0.0067 | val AbsRel 0.151 d1 0.855 | std 15.2m | 265.7s
+  ep 13/15 loss 0.0092 | val AbsRel 0.146 d1 0.854 | std 14.9m | 264.8s
+  ep 14/15 loss 0.0060 | val AbsRel 0.148 d1 0.857 | std 14.9m | 265.8s
+  ep 15/15 loss 0.0077 | val AbsRel 0.146 d1 0.857 | std 15.1m | 265.3s
+  没有可用的 test 航段（数据未到位），跳过测试集评测；权重已存进 head.pt，数据到位后用 scripts/eval_test.py 补算 test 段

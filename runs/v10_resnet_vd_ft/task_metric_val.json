@@ -1,0 +1,48 @@
+{
+ "backbone": "resnet_visdrone",
+ "n": 1641,
+ "gt_median": 11.03125,
+ "pr_median": 11.35972785949707,
+ "by_threshold": {
+  "6.0": {
+   "hit": 96,
+   "miss": 49,
+   "false": 0,
+   "pass": 1496,
+   "recall": 0.6620689655172414,
+   "precision": 1.0
+  },
+  "9.0": {
+   "hit": 211,
+   "miss": 65,
+   "false": 1,
+   "pass": 1364,
+   "recall": 0.7644927536231884,
+   "precision": 0.9952830188679245
+  },
+  "12.0": {
+   "hit": 865,
+   "miss": 54,
+   "false": 0,
+   "pass": 722,
+   "recall": 0.941240478781284,
+   "precision": 1.0
+  },
+  "15.0": {
+   "hit": 950,
+   "miss": 5,
+   "false": 1,
+   "pass": 685,
+   "recall": 0.9947643979057592,
+   "precision": 0.9989484752891693
+  },
+  "20.0": {
+   "hit": 1010,
+   "miss": 17,
+   "false": 2,
+   "pass": 612,
+   "recall": 0.9834469328140214,
+   "precision": 0.9980237154150198
+  }
+ }
+}

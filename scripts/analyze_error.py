@@ -11,6 +11,10 @@ from pathlib import Path as _Path
 REPO = str(_Path(__file__).resolve().parents[1])
 DATA = str(_Path(_os.environ.get("WM_DATA_ROOT", _Path(__file__).resolve().parents[2] / "wmdata")))
 MICROW = str(_Path(_os.environ.get("WM_CODE_ROOT", _Path(__file__).resolve().parents[2] / "microwm")))
+# 划分文件：包内自带的 v7_split.json 优先，否则用仓库的 runs/v7_split.json
+_SPLIT_LOCAL = _Path(__file__).resolve().parents[1] / "v7_split.json"
+SPLIT_FILE = str(_SPLIT_LOCAL if _SPLIT_LOCAL.exists()
+                  else _Path(__file__).resolve().parents[1] / "runs" / "v7_split.json")
 # ---
 
 import argparse
@@ -37,6 +41,11 @@ def build(backbone, run_dir=None, seed=0):
     torch.manual_seed(seed)   # 随机初始化的骨干必须同种子重建
     if backbone in ("imagenet", "resnet_scratch"):
         bb = ResnetBackbone(backbone == "imagenet").to(dev)
+    elif backbone in ("vae2018", "vae12c", "vae12w"):
+        from diag_backbone import VaeBackbone, Vae12Backbone, Vae12WideBackbone
+        cls = {"vae2018": VaeBackbone, "vae12c": Vae12Backbone,
+               "vae12w": Vae12WideBackbone}[backbone]
+        bb = cls(CKPTS[backbone]).to(dev)
     else:
         bb = JepaBackbone(None if backbone == "scratch" else CKPTS[backbone]).to(dev)
     head = DepthHead(192).to(dev)
@@ -45,6 +54,9 @@ def build(backbone, run_dir=None, seed=0):
     head.load_state_dict(sd["head"])
     if "proj" in sd and hasattr(bb, "proj"):
         bb.load_state_dict(sd["proj"], strict=False)
+    if "backbone" in sd:
+        # 端到端跑：恢复训练后的编码器，否则误差分析算的是未微调的骨干
+        bb.load_state_dict(sd["backbone"], strict=False)
     bb.eval(); head.eval()
     return bb, head, dev
 
@@ -59,8 +71,8 @@ def main():
 
     bb, head, dev = build(a.backbone, a.run)
     idx = json.loads(Path(a.index or CACHE).read_text(encoding="utf-8"))
-    tr, va, te = load_split(idx, Path(a.split_file) if a.split_file else None)
-    held = va + te
+    tr, te = load_split(idx, Path(a.split_file) if a.split_file else None)
+    held = te
     ds = Frames(idx, held)
     dl = tud.DataLoader(ds, batch_size=8, num_workers=0)
 

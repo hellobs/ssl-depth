@@ -1,0 +1,21 @@
+{
+  "model": "v7_jepa_domain_v7 encoder + DepthHead(192)",
+  "input": "1x1x3x108 x 192",
+  "params_encoder": 2801088,
+  "params_head": 811649,
+  "gpu": {
+    "median_ms": 2.62,
+    "p95_ms": 3.15,
+    "n": 200,
+    "warmup": 30
+  },
+  "cpu": {
+    "median_ms": 15.93,
+    "p95_ms": 17.37,
+    "n": 200,
+    "warmup": 30
+  },
+  "gpu_name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+  "torch": "2.9.1+cu128",
+  "cpu_threads": 24
+}

@@ -1,176 +1,86 @@
-# ssl-depth
+# 无人机单目深度测距：表征对照与避障判据
 
-无人机单目深度测距的误差分析与设计研究。课程论文项目，配套代码与可复现的结果。
-
-## 研究问题
-
-配送无人机要从单张图像判断前方障碍的距离。按 LeCun 的表述，自主智能的核心是世界模型：系统在学到的表征空间里预测下一状态，而不是重建像素。这条路在窄任务上能兑现多少，需要量出来。
-
-本文在同一协议下比较三条获得表征的路径，从零学起、借通用先验、域内自监督，另设一个通用深度模型的整模型微调作上界参照，再把误差换算成避障决策与界面规则。
-
-## 数据
-
-Unreal Engine 4 与 AirSim 的城市峡谷场景。422 个可用航段、75194 帧 RGB 与稠密深度真值，深度由插件直接渲染，单位米，与图像逐像素对齐。
-
-清洗规则：深度有效范围 0.5 至 80 米，帧有效率不低于 50%。保留 48767 帧，保留率 65%。被剔除的帧集中在 40 米以外的远景与大面积天空，这也是近场样本偏薄的原因。
-
-划分按航段进行，不按帧随机划分，否则同一趟的相邻帧会跨集合重叠。418 个航段进入实验：训练 375（43271 帧）、验证 14（1641 帧）、测试 15（1685 帧），留出集合计 3326 帧。
-
-## 方法
-
-固定解码器、训练轮数、优化器与数据划分，只更换特征提取网络；特征提取网络的参数全部固定，只训练解码器。差异因此只能来自表征本身，不会混入不同网络的收敛速度差异。
-
-MicroJEPA 用 6 层编码器、维度 192、3 个注意力头、patch 大小 6，192×108 的图像切成 32×18 共 576 个小块，教师编码器的动量系数 0.996，编码器约 2.9M 参数。预训练只取同一次飞行里相隔 0.2 秒的相邻帧对，在表征空间预测，不读深度。下游接 0.81M 参数的 DepthHead，合计 3.6M。
-
-上界参照以 Depth Anything V2-Small 为基础，用本文训练集整模型微调 6 个 epoch，可训练参数 24.8M，训练目标是米制视差，不做尺度对齐。
-
-## 结果
-
-训练 375 航段 / 43,271 帧，留出集 29 航段 / 3,326 帧。
-
-| 特征提取网络 | 预训练数据 | 验证集 δ1 | 测试集 δ1 | 测试集 AbsRel |
-|---|---|---|---|---|
-| ResNet18 随机初始化 | 无 | 0.855 | 0.875 | 0.135 |
-| ViT 随机初始化 | 无 | 0.786 | 0.772 | 0.230 |
-| ImageNet ResNet18 | ImageNet 有监督 | 0.832 | **0.879** | **0.124** |
-| JEPA 自监督 | 本数据（世界模型） | **0.872** | 0.847 | 0.161 |
-
-三条路径的效应。架构：同为随机初始化，卷积比视觉 Transformer 高 0.069（验证集）至 0.103（测试集）。预训练：同为卷积，ImageNet 在测试集上带来 0.004，绝对相对误差从 0.135 降到 0.124，两者已被拉到同一水平。自监督：MicroJEPA 从 0.772 升到 0.847，绝对相对误差从 0.230 降到 0.161。
-
-JEPA 的验证集 δ1 是四行里最高的 0.872，测试集掉到 0.847，低于两个卷积网络。它在验证集上的表现高估了迁移能力。
-
-## 误差分布
-
-| 距离区间 | 帧数 | AbsRel | δ1 | RMSE（米） | δ1<0.5 占比 |
-|---|---|---|---|---|---|
-| 0 至 10 米 | 408 | 0.403 | **0.732** | 8.45 | **16%** |
-| 10 至 20 米 | 1157 | 0.131 | 0.868 | 6.49 | 0.0% |
-| 20 至 40 米 | 1055 | 0.103 | **0.892** | 6.06 | 2% |
-| 40 至 80 米 | 706 | 0.114 | **0.873** | 7.23 | 0.4% |
-
-0 至 10 米一档只占留出集的 12%，却是避障最要紧的区间。它的绝对相对误差是第二档的 3.1 倍，16% 的帧 δ1 低于 0.5。
-
-方向也一致。6 至 9 米的中位偏差 +1.01 米，0 至 6 米 +1.02 米，77% 的帧把障碍读远，23% 读远超过 2 米。这个方向与语料构成有关：25 至 35 米占 69%，近场只占 6%，模型把先验放在了更远的一侧。
-
-场景之间的差异更大：误差最低的航段 0.060，最高接近 0.467，中位 0.111，同一批权重换一段航线差七倍。
-
-## 避障决策
-
-前方最近障碍距离取深度图中心区域距离的 5% 分位数，与阈值比较。9 米判据下，该触发的 480 帧中识别 347 帧（72.3%），漏判 133 帧，误触发 10 帧（占负样本 0.35%）。
-
-| 阈值 | 该触发且触发 | 漏判 | 误触发 | 识别率 | 精确率 |
-|---|---|---|---|---|---|
-| 6 米 | 150 | 87 | 11 | 63.3% | 93.2% |
-| **9 米（设计判据）** | 347 | **133** | 10 | **72.3%** | 97.2% |
-| 12 米 | 1392 | 75 | 5 | 94.9% | 99.6% |
-| 15 米 | 1544 | 19 | 6 | 98.8% | 99.6% |
-| 20 米 | 1770 | 77 | 20 | 95.8% | 98.9% |
-
-漏判是误触发的十三倍。把阈值从 9 米移到 12 米，漏判降到 75 帧，减少的 58 帧占原漏判的 44%，全部是真值小于 9 米、预测落在 9 至 12 米的样本。失效的性质是延迟，不是失明。
-
-换表征这次划算了。换成 MicroJEPA，9 米阈值上漏判从 133 降到 57，识别率升到 88.1%，代价是误触发从 10 升到 61。多守住 76 帧危险画面，多付 51 帧误刹。
-
-判据本身也该由偏差反推。近场中位偏差 +1.01 米，名义 9 米的判据实际只守住约 8.0 米，要真的守住 9 米应当取 10 米左右。
-
-## 延迟
-
-| 设备 | 单帧端到端 | 8 米每秒巡航对应位移 |
-|---|---|---|
-| GPU | 5.76 ms | 0.05 米 |
-| CPU | 22.67 ms | 0.18 米 |
-
-避障回路能分到的延迟预算不到 100 毫秒：8 米每秒巡航、9 米判据、约 1 秒制动，余量还要留给图像采集、控制指令下发与执行器响应。本文的模型落在预算之内，还剩四分之三的余量。云端大模型的数百毫秒超出这个预算，按 300 毫秒算位移已达 2.4 米。
-
-正确的分工按频率切：慢回路用大模型做语义与规划，周期以秒计；快回路用世界模型避障，周期以毫秒计。两者的接口是航点与判据。
-
-## 人在回路
-
-链路分三个环节：可溯源、可评判、可聚合。前两个已经做成可运行的单页原型，第三个只接通管线。
-
-原型用 FastAPI 加单页前端，评审者逐帧在四项中作判断，选后三项时展开按失效机理组织的理由清单，写入带时间戳的记录。判定给四项而非二值，是为了不把带部分信息的判断挤掉；理由用清单而非自由填空，是因为开放式输入在重复劳动中会退化成单字或空白。
-
-正式复核收集到 157 次提交，覆盖 106 个不同样本，队列容量 110，平均 8.1 秒一条。判定分布：采信 54、有保留 30、不采信 72、无法判断 1。结构化理由 67 条，占需要理由的判定（103 次）的 65%。
-
-第三个环节把判定转成训练数据：MicroJEPA 编码器冻结，每个 Block 的 MLP 注入 12 层低秩旁路（0.09M 可训练参数），帧级判定转换成对前方距离的铰链约束，与逐像素视差损失一起优化。这条管线能跑通，但本文不给它的效果下结论。
+无人机单目深度测距的误差分析与设计研究，课程论文项目。仓库内容为实验代码、论文与答辩材料的源文件。
 
 ## 目录
 
 ```
 scripts/
-  rebuild_index.py       扫描数据目录，按规则生成帧索引
-  index_roots.py         按数据根重建索引（多个根合并）
-  make_v5_split.py       按航段生成训练、验证、测试划分
-  pretrain_jepa.py       域内 JEPA 预训练（--run-list 指定航段白名单）
-  diag_backbone.py       表征对照训练与评测
-  analyze_error.py       误差分层分析（距离、架次、失效帧）
-  diag_bias.py           前方距离的带符号偏差
-  task_metric.py         避障判据换算（--split held 只算留出集）
-  eval_sota.py           通用深度模型评测
-  finetune_sota.py       通用深度模型整模型微调
-  loop_labels.py         复核记录转训练标签
-  loop_lora.py           闭环管线的低秩旁路（--dry-run 只走前向反向）
-  build_review_queue.py  生成复核队列（触发帧按距离分档抽样）
-  review_app.py          复核原型（FastAPI 单页应用）
-  plot_figs_v2.py        matplotlib 版配图
+  index_roots.py        按数据根重建帧索引（多个根合并）
+  make_v5_split.py      按航段生成训练、验证、测试划分
+  pretrain_jepa.py      域内 JEPA 预训练（无动作条件）
+  pretrain_jepa_act.py  域内 JEPA 预训练（逐帧动作条件）
+  vae12.py              12x12 网格的 VAE 训练
+  diag_backbone.py      冻结表征接深度头的训练与评测
+  analyze_error.py      误差分层分析（距离、架次、失效帧）
+  diag_bias.py          前方距离的带符号偏差
+  task_metric.py        避障判据换算（--split held 只算留出集）
 paper/
-  main.tex               论文源文件（XeLaTeX + ctexart）
-  main.pdf               编译产物
-  figs/                  配图，结构图与统计图的 spec 在同目录的 dsl/ 与 plot/
-review/
-  review_queue.jsonl     复核队列（110 条，图片路径走 $WM_DATA_ROOT）
-  imgs/                  队列对应的触发帧
-deploy_review/           原型的部署副本（含 requirements.txt）
-cache/
-  kept_all_v7.json       帧索引，当前划分使用
-runs/
-  v7_imagenet/           主表、误差分析、决策指标的原始输出
-  v7_resnet_scratch/
-  v7_scratch/
-  v7_jepa_domain_v7/
-  jepa_domain_v7/        域内自监督权重（6000 步）
-  v7_split.json          划分文件
-  pretrain_runs_v7.txt   预训练航段白名单
+  main.tex              论文源文件（XeLaTeX + ctexart）
+  main.pdf              编译产物
+  figs/                 配图，结构图与统计图的 spec 在同目录的 dsl/ 与 plot/
+  slides/main.tex       答辩幻灯片源文件（beamer）
 ```
+
+## 数据
+
+AirSim 城市峡谷场景，422 个可用航段。深度由插件直接渲染，单位米，与图像逐像素对齐。
+
+清洗规则：深度有效范围 0.5 至 80 米，帧有效率不低于 50%，保留 48767 帧。
+划分按航段进行，不按帧随机划分：训练 375（43271 帧）、验证 14（1641 帧）、测试 15（1685 帧）。
+
+原始数据不在仓库，路径由环境变量 `WM_DATA_ROOT` 指定。
+JEPA 的模型定义在另一个代码库，路径由 `WM_CODE_ROOT` 指定。
 
 ## 运行
 
-原始数据不在仓库。两个环境变量在运行时指定：`$WM_DATA_ROOT` 指向数据根目录，`$WM_PY` 指向训练用的 Python 解释器（3.13 + PyTorch 2.9.1 + CUDA 12.8）。
-
 ```bash
-# 重建索引与划分
-python scripts/index_roots.py --roots <逗号分隔的 24 个数据根> --out cache/kept_all_v7.json
+# 索引与划分
+python scripts/index_roots.py --roots <逗号分隔的数据根> --out cache/kept_all_v7.json
 python scripts/make_v5_split.py --index cache/kept_all_v7.json \
   --out-split runs/v7_split.json --out-runs runs/pretrain_runs_v7.txt --tag v7
 
-# 预训练（白名单逐段核对过与划分零重叠，脚本开跑前还有按航段、按飞行两道泄漏断言）
-python scripts/pretrain_jepa.py --run-list runs/pretrain_runs_v7.txt \
-  --split-file runs/v7_split.json --steps 6000 --batch 16 --workers 12 \
-  --out runs/jepa_domain_v7
+# 域内预训练
+python scripts/pretrain_jepa_act.py --steps 4000 --batch 16 --workers 6 \
+  --split-file runs/v7_split.json --out runs/jepa_action
+python scripts/vae12.py train --out $WM_DATA_ROOT/vae_runs/r12c --size 96 --latent 256 \
+  --width 1 --kl 1.0 --epochs 20 --batch 64 \
+  --keep-list runs/vae_train_list.txt --val-list runs/vae_val_list.txt
 
-# 表征对照训练与评测
-python scripts/diag_backbone.py --backbone imagenet --epochs 15 --index cache/kept_all_v5.json --split-file runs/v5_split.json
+# 冻结表征接深度头，四行同一协议
+python scripts/diag_backbone.py --backbone resnet_scratch --epochs 15 \
+  --index cache/kept_all_v7.json --split-file runs/v7_split.json --out-name v7_resnet_scratch
+python scripts/diag_backbone.py --backbone scratch --epochs 15 \
+  --index cache/kept_all_v7.json --split-file runs/v7_split.json --out-name v7_scratch
+python scripts/diag_backbone.py --backbone vae12c --epochs 15 \
+  --index cache/kept_all_v7.json --split-file runs/v7_split.json --out-name v7_vae12c
+python scripts/diag_backbone.py --backbone jepa_action --epochs 15 \
+  --index cache/kept_all_v7.json --split-file runs/v7_split.json --out-name v7_jepa_action
 
-# 误差分层、偏差、决策
-python scripts/analyze_error.py --backbone imagenet
-python scripts/diag_bias.py
-python scripts/task_metric.py --split held
-
-# 上界参照
-python scripts/finetune_sota.py
-python scripts/eval_sota.py
-
-# 复核原型（本地 8000 端口）
-python scripts/review_app.py
+# 误差分层、方向偏差、决策换算
+python scripts/analyze_error.py --backbone vae12c --run runs/v7_vae12c \
+  --split-file runs/v7_split.json
+python scripts/diag_bias.py --backbone resnet_scratch --run runs/v7_resnet_scratch \
+  --index cache/kept_all_v7.json --split-file runs/v7_split.json
+python scripts/task_metric.py --split held --index cache/kept_all_v7.json \
+  --split-file runs/v7_split.json
 ```
 
-可用的特征提取网络：`imagenet`、`resnet_scratch`、`scratch`、`jepa_domain_v7`。
+每个 run 目录下的产物：`metrics.json`（验证与测试指标）、`head.pt`（深度头与投影层）、
+`error_analysis.json`（按距离分档的误差）。
 
-预训练的超参默认值就是下游规格（108×192、patch 6、dim 192、heads 3、576 token）。位置编码是定长相加、不插值，token 数差一个会在加载时被形状过滤掉且不报错，脚本存盘后会做一次 `verify_loadable` 自检。
+## 结果
 
-## 已知限制
+四行模型在同一协议下训练同一个解码头，测试集 δ1 与 9 米判据下的识别率：
 
-- 数据全部来自仿真，缺少真实相机的噪声与光照突变，仿真到真机的迁移没有验证
-- 近场样本偏薄，0 至 10 米在留出集里只有 408 帧（12%），而它恰是失效最集中的区间
-- 采集数据里没有避障动作：生成数据的策略只看航点、不读相机，贴障时只是减速。要训练动作条件的世界模型，动作本身必须先有变化
-- 闭环的第三个环节只接通了管线，没有真正训练过
-- 复核记录 157 次提交但只有 106 个去重样本，不足以支撑界面效果的统计比较
+| 特征提取网络 | 验证 δ1 | 测试 δ1 | 测试 AbsRel | 识别率 |
+|---|---|---|---|---|
+| ResNet18 随机初始化 | 0.855 | 0.875 | 0.135 | 82.9% |
+| ViT 随机初始化 | 0.786 | 0.772 | 0.230 | 87.7% |
+| VAE（12x12 网格） | **0.883** | **0.911** | **0.125** | 87.5% |
+| JEPA 自监督 | 0.864 | 0.847 | 0.174 | 88.1% |
+
+## 相关仓库
+
+`wm-criterion-sandbox`：判据沙盒原型，Unity 2022.3，复用 WHEELTEC F570 的飞控算法与三维模型。
+该仓库为私有，原因是其中包含第三方厂商随硬件提供的资料与模型，不对外分发。

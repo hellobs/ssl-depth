@@ -47,6 +47,10 @@ from pathlib import Path as _Path
 REPO = str(_Path(__file__).resolve().parents[1])
 DATA = str(_Path(_os.environ.get("WM_DATA_ROOT", _Path(__file__).resolve().parents[2] / "wmdata")))
 MICROW = str(_Path(_os.environ.get("WM_CODE_ROOT", _Path(__file__).resolve().parents[2] / "microwm")))
+# 划分文件：包内自带的 v7_split.json 优先，否则用仓库的 runs/v7_split.json
+_SPLIT_LOCAL = _Path(__file__).resolve().parents[1] / "v7_split.json"
+SPLIT_FILE = str(_SPLIT_LOCAL if _SPLIT_LOCAL.exists()
+                  else _Path(__file__).resolve().parents[1] / "runs" / "v7_split.json")
 # ---
 
 import argparse
@@ -353,7 +357,7 @@ def main() -> int:
     torch.manual_seed(a.seed)
 
     full = json.loads((ROOT / "cache/kept_all_v5.json").read_text(encoding="utf-8"))
-    sp = json.loads((ROOT / "runs/v5_split.json").read_text(encoding="utf-8"))["split"]
+    sp = json.loads(Path(SPLIT_FILE).read_text(encoding="utf-8"))["split"]
 
     bb = JepaLoRA(a.backbone_ckpt, a.lora_r, a.lora_alpha).to(dev)
     head = DepthHead(192).to(dev)
@@ -387,7 +391,7 @@ def main() -> int:
     if a.eval_only:
         if not a.ckpt:
             raise SystemExit("--eval-only 需要 --ckpt")
-        m = eval_held(bb, head, full, sp["val"] + sp["test"], dev)
+        m = eval_held(bb, head, full, sp["test"], dev)
         print("held %s" % json.dumps({k: (round(v, 4) if isinstance(v, float) else v)
                                       for k, v in m.items()}, ensure_ascii=False))
         if dl_eval:
@@ -476,7 +480,7 @@ def main() -> int:
                            "backbone_ckpt": a.backbone_ckpt}}, ckpt)
     print("已保存 %s" % ckpt)
 
-    m = eval_held(bb, head, full, sp["val"] + sp["test"], dev)
+    m = eval_held(bb, head, full, sp["test"], dev)
     print("held: d1 %.3f | AbsRel %.3f | RMSE %.1f | 9 米识别 %.1f%% 误刹 %d"
           % (m["d1"], m["absrel"], m["rmse"], 100 * m["t9"]["recall"], m["t9"]["false"]))
     if dl_eval:

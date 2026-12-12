@@ -22,6 +22,13 @@ from pathlib import Path as _Path
 REPO = str(_Path(__file__).resolve().parents[1])
 DATA = str(_Path(_os.environ.get("WM_DATA_ROOT", _Path(__file__).resolve().parents[2] / "wmdata")))
 MICROW = str(_Path(_os.environ.get("WM_CODE_ROOT", _Path(__file__).resolve().parents[2] / "microwm")))
+# 模型定义：优先用包内自带的 src/，否则回落到 WM_CODE_ROOT
+_SRC = _Path(__file__).resolve().parents[1] / "src"
+SRC = str(_SRC if _SRC.is_dir() else _Path(MICROW) / "src")
+# 划分文件：包内自带的 v7_split.json 优先，否则用仓库的 runs/v7_split.json
+_SPLIT_LOCAL = _Path(__file__).resolve().parents[1] / "v7_split.json"
+SPLIT_FILE = str(_SPLIT_LOCAL if _SPLIT_LOCAL.exists()
+                  else _Path(__file__).resolve().parents[1] / "runs" / "v7_split.json")
 # ---
 
 import argparse
@@ -36,7 +43,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-sys.path.insert(0, f"{MICROW}/src")
+sys.path.insert(0, SRC)
 from microwm.models.microwm import MicroJEPA  # noqa: E402
 
 # 与 diag_backbone.py 同源：六批数据分处不同根目录，按存在性定位。
@@ -62,7 +69,7 @@ DOWNSTREAM = {"img_h": 108, "img_w": 192, "patch": 6, "dim": 192,
 # 评测划分的唯一权威来源：v4 训练时写下的 split。
 # 不能现算，也不能用 cache/kept_all.json —— 索引在训练之后重建过
 # （补采 9 段、清理 3 段），kept_all 是 104 段，而论文用的是 98 段，两套不同。
-V4_SPLIT = Path(f"{REPO}/runs/v4_imagenet/metrics.json")
+V4_SPLIT = Path(SPLIT_FILE)
 
 # 只评测、永不训练的数据（例如新采的外部验收集）。v4 的留出集管不到它们，
 # 所以必须单独声明，否则"断言通过"只是假象。
@@ -89,7 +96,7 @@ def assert_no_leak(eps: list[tuple[str, str]], split_path: Path = V4_SPLIT) -> N
     而不是只读进划分的那些。
     """
     sp = json.loads(split_path.read_text(encoding="utf-8"))["split"]
-    held = set(sp["val"]) | set(sp["test"])
+    held = set(sp["test"])
     used = {"%s/%s" % (r, e) for r, e in eps}
     used_runs = {r for r, _ in eps}
     held_runs = {e.split("/")[0] for e in held}

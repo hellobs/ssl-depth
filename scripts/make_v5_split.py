@@ -45,9 +45,9 @@ def main() -> None:
     idx = json.loads(a.index.read_text(encoding="utf-8"))["kept"]
     v4 = json.loads(V4.read_text(encoding="utf-8"))["split"]
 
-    val = [e for e in v4["val"] if e in idx]
-    test = [e for e in v4["test"] if e in idx]
-    blocked = ({e.split("/")[0] for e in val} | {e.split("/")[0] for e in test})
+    # 新口径：划分只有 train / test 两键，test 即留出评测集（14 段）
+    test = [e for e in v4.get("val", v4.get("test", [])) if e in idx]
+    blocked = {e.split("/")[0] for e in test}
 
     held_runs = set()
     if HELD.exists():
@@ -59,24 +59,23 @@ def main() -> None:
     train = sorted(e for e in idx
                    if e.split("/")[0] not in blocked and e.split("/")[0] not in held_runs)
 
-    n_val = len(val)
     n_test = len(test)
-    assert n_val == 14 and n_test == 15, "留出集不完整：val %d / test %d" % (n_val, n_test)
-    assert not (set(train) & (set(val) | set(test))), "训练集与留出集重叠"
+    assert n_test == 14, "留出评测集不完整：test %d 段" % n_test
+    assert not (set(train) & set(test)), "训练集与留出集重叠"
 
     runs = sorted({e.split("/")[0] for e in train})
     a.out_split.write_text(json.dumps(
-        {"split": {"train": train, "val": val, "test": test},
-         "note": "%s：训练集扩到全盘可用航段；val/test 沿用 v4 的 14/15，评测口径不变" % a.tag},
+        {"split": {"train": train, "test": test},
+         "note": "%s：训练集扩到全盘可用航段；test（留出评测集，14 段）沿用 v4，评测口径不变" % a.tag},
         ensure_ascii=False, indent=1), encoding="utf-8")
     a.out_runs.write_text("\n".join(runs) + "\n", encoding="utf-8")
 
     def nf(eps):
         return sum(len(idx[e]) for e in eps)
-    print("%s 划分：train %d 航段 / %d 帧 | val %d / %d | test %d / %d"
-          % (a.tag, len(train), nf(train), n_val, nf(val), n_test, nf(test)))
+    print("%s 划分：train %d 航段 / %d 帧 | test %d / %d"
+          % (a.tag, len(train), nf(train), n_test, nf(test)))
     print("训练 run 数 %d -> %s" % (len(runs), a.out_runs.name))
-    print("run 级排除：val/test 涉及 %d 个 run，held_out %d 个 run"
+    print("run 级排除：test 涉及 %d 个 run，held_out %d 个 run"
           % (len(blocked), len(held_runs)))
 
 

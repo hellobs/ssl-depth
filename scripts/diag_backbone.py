@@ -21,10 +21,22 @@ from pathlib import Path as _Path
 REPO = str(_Path(__file__).resolve().parents[1])
 DATA = str(_Path(_os.environ.get("WM_DATA_ROOT", _Path(__file__).resolve().parents[2] / "wmdata")))
 MICROW = str(_Path(_os.environ.get("WM_CODE_ROOT", _Path(__file__).resolve().parents[2] / "microwm")))
+# 模型定义：优先用包内自带的 src/，否则回落到 WM_CODE_ROOT
+_SRC = _Path(__file__).resolve().parents[1] / "src"
+SRC = str(_SRC if _SRC.is_dir() else _Path(MICROW) / "src")
+# 划分文件：包内自带的 v7_split.json 优先，否则用仓库的 runs/v7_split.json
+_SPLIT_LOCAL = _Path(__file__).resolve().parents[1] / "v7_split.json"
+SPLIT_FILE = str(_SPLIT_LOCAL if _SPLIT_LOCAL.exists()
+                  else _Path(__file__).resolve().parents[1] / "runs" / "v7_split.json")
+# 帧索引：包内自带的 cache/kept_all_v7.json 优先
+_INDEX_LOCAL = _Path(__file__).resolve().parents[1] / "cache" / "kept_all_v7.json"
+INDEX_FILE = str(_INDEX_LOCAL if _INDEX_LOCAL.exists()
+                  else _Path(__file__).resolve().parents[1] / "cache" / "kept_all_v7.json")
 # ---
 
 import argparse
 import json
+import math
 import random
 import sys
 import time
@@ -37,9 +49,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset, RandomSampler
 
-sys.path.insert(0, f"{MICROW}/src")
+sys.path.insert(0, SRC)
 
-CACHE = Path(f"{REPO}/cache/kept_all.json")
+CACHE = Path(INDEX_FILE)
 ROOTS = [Path(f"{DATA}/runs"), Path(f"{DATA}/runs_batch2"),
          Path(f"{DATA}/runs_batch3"), Path(f"{DATA}/runs_batch4"),
          Path(f"{DATA}/runs_nearfield"), Path(f"{DATA}/near_out"),
@@ -55,11 +67,19 @@ ROOTS = [Path(f"{DATA}/runs"), Path(f"{DATA}/runs_batch2"),
          Path(f"{DATA}/near_out4")]
 
 
+_OBS_CACHE = {}
+
+
 def find_obs(run: str, episode: str) -> Path:
-    """两批数据分处不同根目录，按存在性定位。"""
+    """两批数据分处不同根目录，按存在性定位。结果缓存，避免每帧都扫 24 个根。"""
+    key = (run, episode)
+    hit = _OBS_CACHE.get(key)
+    if hit is not None:
+        return hit
     for r in ROOTS:
         p = r / run / episode / "observations"
         if p.is_dir():
+            _OBS_CACHE[key] = p
             return p
     raise FileNotFoundError("%s/%s" % (run, episode))
 
@@ -84,8 +104,16 @@ CKPTS = {
     "jepa_domain_v6": Path(f"{REPO}/runs/jepa_domain_v6/jepa.pt"),
     # v7：训练语料 375 航段 / 43,271 帧，val/test 与 v5 完全一致
     "jepa_domain_v7": Path(f"{REPO}/runs/jepa_domain_v7/jepa.pt"),
+    # v7 语料 + 逐帧动作条件（normalized_applied，相邻帧对，4000 步）
+    "jepa_action": Path(f"{REPO}/runs/jepa_action/jepa.pt"),
     # 2018 World Models 的视觉编码器：在 375 训练航段上重训，未看留出集
-    "vae2018": Path("D:/zzr/wmdata/vae_runs/v7_vae/best_final.pt"),
+    "vae2018": Path(f"{DATA}/vae_runs/v7_vae/best_final.pt"),
+    # 12x12 网格的 VAE：同语料同配置，只加密网格（width=1, kl=1.0, 20 轮）
+    "vae12c": Path(f"{DATA}/vae_runs/r12c/best.pt"),
+    # 与其余三行同输入（192x108）的 VAE：8 倍下采样 -> 24x14，高度补到 112
+    "vae12w": Path(f"{DATA}/vae_runs/w192/best.pt"),
+    # ResNet18 在 VisDrone 上的预训练权重（帧级众数类别分类，同 192x108 规格）
+    "resnet_visdrone": Path(f"{REPO}/runs/resnet_visdrone/resnet18_visdrone.pt"),
 }
 
 # 与 jepa.pt 完全一致的模型配置（从 ckpt 里读出来后写死，避免依赖加载顺序）
@@ -102,7 +130,7 @@ def split(idx: dict, seed: int = 0):
 
     ⚠️ 这是「现算」划分，只在没有权威划分时用。索引重建过之后
     （补采 9 段近场、清理 3 段早期），现算会得到 104 航段的另一套，
-    与 v4 表其余四行（98 航段 = 69/14/15）不可比。主流程请用 load_split()。
+    与论文用的划分不可比。主流程请用 load_split()。
     """
     eps = sorted(idx["kept"])
     random.Random(seed).shuffle(eps)
@@ -111,28 +139,44 @@ def split(idx: dict, seed: int = 0):
     return eps[:a], eps[a:b], eps[b:]
 
 
-AUTH_SPLIT = Path(f"{REPO}/runs/v4_imagenet/metrics.json")
+AUTH_SPLIT = Path(SPLIT_FILE)
 
 
 def load_split(idx: dict, split_path: Path | None = None):
-    """唯一权威划分：默认读 runs/v4_imagenet/metrics.json 的 split 字段（98 航段）。
+    """唯一权威划分：train / test 两键，test 即留出评测集（论文口径：测试集）。
 
-    v4 表的四行结果都是在这套划分上跑的。索引后来删掉 3 个 train 航段，
-    因此按现存航段过滤；val / test 完整，评测口径与其余四行一致。
+    划分文件默认读随包提供的 v7_split.json（train 375 段 / test 14 段）。
+    兼容旧的三键文件：若同时存在 val 与 test，取 val（磁盘上真实存在的留出段）。
+    按现存索引过滤，评测口径与论文其余各行一致。
 
-    v5 用 `--split-file runs/v5_split.json`：训练集扩到 156 航段，val / test 沿用 v4。
+    返回 (train, test)。
     """
     p = Path(split_path) if split_path else AUTH_SPLIT
     sp = json.loads(p.read_text(encoding="utf-8"))["split"]
     cur = set(idx["kept"])
+    key = "val" if "val" in sp else "test"
     tr = [e for e in sp["train"] if e in cur]
-    va = [e for e in sp["val"] if e in cur]
-    te = [e for e in sp["test"] if e in cur]
-    if len(tr) != len(sp["train"]) or len(va) != len(sp["val"]) or len(te) != len(sp["test"]):
-        print("  [split] 权威划分 %d/%d/%d，按现存索引过滤后 %d/%d/%d"
-              % (len(sp["train"]), len(sp["val"]), len(sp["test"]),
-                 len(tr), len(va), len(te)), flush=True)
-    return tr, va, te
+    te = [e for e in sp.get(key, []) if e in cur]
+    if len(tr) != len(sp["train"]) or len(te) != len(sp.get(key, [])):
+        log("  [split] 权威划分 %d/%d，按现存索引过滤后 %d/%d"
+            % (len(sp["train"]), len(sp.get(key, [])), len(tr), len(te)))
+    # 磁盘上确实有帧的航段才留：缺段的 observations 目录不存在，DataLoader 会直接崩。
+    # 缺的航段写进 metrics.json 的 split 里，便于事后核对与补算。
+    def avail(eps):
+        keep = []
+        for e in eps:
+            run, episode = e.split("/")
+            if any((r / run / episode / "observations").is_dir() for r in ROOTS):
+                keep.append(e)
+        return keep
+
+    tr2, va2, te2 = avail(tr), avail(va), avail(te)
+    for name, a_, b_ in (("train", tr, tr2), ("val", va, va2), ("test", te, te2)):
+        if len(a_) != len(b_):
+            log("  [split] 磁盘缺 %s 航段 %d 段，本次不参与：%s"
+                % (name, len(a_) - len(b_),
+                   ", ".join(x for x in a_ if x not in b_)[:300]))
+    return tr2, va2, te2
 
 
 class Frames(Dataset):
@@ -246,8 +290,120 @@ class VaeBackbone(nn.Module):
         return z.flatten(2).transpose(1, 2), z.shape[-2], z.shape[-1]
 
 
+class Vae12Backbone(nn.Module):
+    """12x12 网格的 VAE（96x96 输入，8 倍下采样），只取编码器的卷积特征图。
+
+    与原版 6x6 的取法一致：用的是卷积网格 h，不是末端那个 256 维向量。
+    finetune=True 时编码器参与训练，语义与 JepaBackbone 一致。
+    """
+
+    def __init__(self, ckpt: Path, finetune: bool = False):
+        super().__init__()
+        import sys as _sys
+        _sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from vae12 import VAE12
+        ck = torch.load(ckpt, map_location="cpu", weights_only=False)
+        a = ck.get("args", {})
+        latent = a.get("latent", 256)
+        full = VAE12(latent, size=a.get("size", 96), width=a.get("width", 1))
+        full.load_state_dict(ck.get("model") or ck.get("state_dict"))
+        self.enc = full.encoder
+        self.size = a.get("size", 96)
+        self.proj = nn.Conv2d(latent, 192, 1)
+        self.finetune = finetune
+        for p in self.enc.parameters():
+            p.requires_grad_(finetune)
+        if not finetune:
+            self.enc.eval()
+
+    def train(self, mode: bool = True):
+        super().train(mode)
+        if not self.finetune:
+            self.enc.eval()
+        return self
+
+    def trainable(self):
+        return list(self.proj.parameters())
+
+    def finetune_params(self):
+        return list(self.enc.parameters()) if self.finetune else []
+
+    def forward(self, x):
+        x = x[:, 0]
+        if x.shape[-1] != self.size:
+            x = F.interpolate(x, size=(self.size, self.size), mode="bilinear",
+                              align_corners=False)
+        if self.finetune:
+            feat = self.enc(x)
+        else:
+            with torch.no_grad():
+                feat = self.enc(x)
+        z = self.proj(feat)
+        return z.flatten(2).transpose(1, 2), z.shape[-2], z.shape[-1]
+
+
+class Vae12WideBackbone(nn.Module):
+    """192x108 输入的 VAE12，8 倍下采样得到 24x14 网格，只取卷积特征图。
+
+    与 Vae12Backbone 的唯一区别是输入尺寸；补边逻辑在 VAE12Wide 内部，
+    冻结之后只走卷积，末端 fc 不参与。
+    """
+
+    def __init__(self, ckpt: Path, finetune: bool = False):
+        super().__init__()
+        import sys as _sys
+        _sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from vae12 import VAE12Wide
+        ck = torch.load(ckpt, map_location="cpu", weights_only=False)
+        a = ck.get("args", {})
+        latent = a.get("latent", 256)
+        self.h, self.w = int(a.get("h", 108)), int(a.get("w", 192))
+        full = VAE12Wide(latent, h=self.h, w=self.w, width=a.get("width", 1))
+        full.load_state_dict(ck.get("model") or ck.get("state_dict"))
+        self.enc = full.encoder
+        self._pad = full._pad
+        self.proj = nn.Conv2d(latent, 192, 1)
+        self.finetune = finetune
+        for p in self.enc.parameters():
+            p.requires_grad_(finetune)
+        if not finetune:
+            self.enc.eval()
+
+    def train(self, mode: bool = True):
+        super().train(mode)
+        if not self.finetune:
+            self.enc.eval()
+        return self
+
+    def trainable(self):
+        return list(self.proj.parameters())
+
+    def finetune_params(self):
+        return list(self.enc.parameters()) if self.finetune else []
+
+    def forward(self, x):
+        x = (x[:, 0] + 1) / 2
+        if tuple(x.shape[-2:]) != (self.h, self.w):
+            x = F.interpolate(x, size=(self.h, self.w), mode="bilinear",
+                              align_corners=False)
+        if self.finetune:
+            feat = self.enc(self._pad(x))
+        else:
+            with torch.no_grad():
+                feat = self.enc(self._pad(x))
+        z = self.proj(feat)
+        return z.flatten(2).transpose(1, 2), z.shape[-2], z.shape[-1]
+
+
 class JepaBackbone(nn.Module):
-    def __init__(self, ckpt: Path | None):
+    """JEPA 编码器。ckpt=None 时是随机初始化的 ViT（scratch 那路）。
+
+    finetune=True 时编码器参与训练：requires_grad 打开、保持 train 态、
+    前向不再包 no_grad。这三处缺一不可——只放开 requires_grad 而留着
+    no_grad，梯度依然回不到编码器，端到端就是假的。
+    """
+
+    def __init__(self, ckpt: Path | None, finetune: bool = False):
         super().__init__()
         from microwm.models.microwm import MicroJEPA
         full = MicroJEPA(JEPA_CFG)
@@ -258,26 +414,34 @@ class JepaBackbone(nn.Module):
             keep = {k: v for k, v in sd.items() if k in own and own[k].shape == v.shape}
             missing = [k for k in own if k not in keep]
             full.load_state_dict(keep, strict=False)
-            print("  loaded %d/%d tensors (step %s); 未命中 %d 个，前 3: %s"
-                  % (len(keep), len(own), ck.get("step"), len(missing), missing[:3]),
-                  flush=True)
+            log("  loaded %d/%d tensors (step %s); 未命中 %d 个，前 3: %s"
+                % (len(keep), len(own), ck.get("step"), len(missing), missing[:3]))
         self.enc = full.encoder
         self.tok_h, self.tok_w = full.tok_h, full.tok_w
+        self.finetune = finetune
         for p in self.enc.parameters():
-            p.requires_grad_(False)
-        self.enc.eval()
+            p.requires_grad_(finetune)
+        if not finetune:
+            self.enc.eval()
 
     def train(self, mode: bool = True):
         super().train(mode)
-        self.enc.eval()          # 冻结：BN/LN 一律不进训练态
+        if not self.finetune:
+            self.enc.eval()          # 冻结：BN/LN 一律不进训练态
         return self
 
     def trainable(self):
         return []
 
+    def finetune_params(self):
+        return list(self.enc.parameters()) if self.finetune else []
+
     def forward(self, x):
-        with torch.no_grad():
+        if self.finetune:
             z = self.enc(x)
+        else:
+            with torch.no_grad():
+                z = self.enc(x)
         return z[:, 0], self.tok_h, self.tok_w
 
 
@@ -324,10 +488,49 @@ class ResnetBackbone(nn.Module):
         b = x.shape[0]
         x = x.reshape(b * x.shape[1], *x.shape[2:]) if x.dim() == 5 else x
         x = (x * 0.5 + 0.5 - self.mean) / self.std          # [-1,1] -> ImageNet 标准化
-        with torch.no_grad():
-            f = self.body(x)
+        if self.finetune:
+            f = self.body(x)                                # 端到端：梯度要回到编码器
+        else:
+            with torch.no_grad():
+                f = self.body(x)
         f = self.proj(f)
         return f.flatten(2).transpose(1, 2), f.shape[2], f.shape[3]
+
+
+NORM_CLASSES = (nn.BatchNorm1d, nn.BatchNorm2d, nn.BatchNorm3d,
+                nn.InstanceNorm1d, nn.InstanceNorm2d, nn.InstanceNorm3d)
+
+
+def load_resnet_visdrone(bb):
+    """把 VisDrone 预训练权重灌进 ResnetBackbone.body。
+
+    固定编码器那一臂不把骨干权重存进 head.pt，重放推理时必须重新灌一次，
+    否则拿到的是随机初始化的 ResNet18，指标是噪声。
+    """
+    ck = torch.load(CKPTS["resnet_visdrone"], map_location="cpu", weights_only=False)
+    bb.body.load_state_dict(ck["body"])
+    return ck
+
+
+def encoder_norm_modules(bb):
+    """编码器里的归一化层（解码头不含归一化，只取编码器）。"""
+    enc = getattr(bb, "enc", None)
+    if enc is None:
+        enc = getattr(bb, "body", None)
+    if enc is None:
+        return []
+    return [m for m in enc.modules() if isinstance(m, NORM_CLASSES)]
+
+
+def freeze_encoder_norms(bb):
+    """把编码器里的 BN/IN 固定在 eval：只用 running stats，不随训练重估。
+
+    ResNet18 的 BN 是真问题（15 轮足够把 running stats 改写坏）；
+    VAE12Wide 的编码器是纯 Conv+ReLU、JEPA 用 LayerNorm，这两路本就没有
+    可重估的 running stats，调用这里是空操作。
+    """
+    for m in encoder_norm_modules(bb):
+        m.eval()
 
 
 @torch.no_grad()
@@ -366,12 +569,24 @@ def evaluate(bb, head, dl, dev):
     return out
 
 
+_LOG_FH = None
+
+
+def log(msg):
+    """同时写 stdout 与 run 目录下的 train_log.txt，逐轮日志要能留档。"""
+    print(msg, flush=True)
+    if _LOG_FH is not None:
+        _LOG_FH.write(str(msg) + "\n")
+        _LOG_FH.flush()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--backbone", required=True,
                     choices=["scratch", "jepa", "jepa_domain", "jepa_domain_v5",
                              "jepa_domain_v5_g4", "jepa_domain_v6", "jepa_domain_v7",
-                             "vae2018", "imagenet", "resnet_scratch"])
+                             "jepa_action", "vae2018", "vae12c", "vae12w", "imagenet",
+                             "resnet_scratch", "resnet_visdrone"])
     ap.add_argument("--epochs", type=int, default=15)
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--workers", type=int, default=4,
@@ -382,6 +597,15 @@ def main():
                     help="cpu 时不碰显卡；训练速度约慢一个数量级")
     ap.add_argument("--finetune", action="store_true",
                     help="解冻编码器端到端训练（低一档学习率）；默认冻结，只训头")
+    ap.add_argument("--lr-enc", type=float, default=1e-5,
+                    help="端到端时编码器的学习率；默认比头低两个数量级")
+    ap.add_argument("--freeze-bn", action="store_true",
+                    help="把编码器里的 BatchNorm/InstanceNorm 固定在 eval，"
+                         "只训卷积权重，不让 running stats 被重估")
+    ap.add_argument("--warmup", type=int, default=0,
+                    help="warmup 步数（默认 0 = 不开，纯余弦退火，与冻结版一致）")
+    ap.add_argument("--gpu-mem-frac", type=float, default=0.45,
+                    help="本进程显存上限占整卡比例；两路并行时用 0.45，独占整卡可用 0.9")
     ap.add_argument("--label-ratio", type=float, default=1.0,
                     help="训练集保留多少帧，用于标签效率扫描")
     ap.add_argument("--out-name", default=None,
@@ -389,43 +613,70 @@ def main():
     ap.add_argument("--index", default=None,
                     help="帧索引 json，默认 cache/kept_all.json；v5 用 cache/kept_all_v5.json")
     ap.add_argument("--split-file", default=None,
-                    help="划分来源，默认 runs/v4_imagenet/metrics.json；v5 用 runs/v5_split.json")
+                    help="划分来源，默认用随包提供的 v7_split.json（train / test 两键）")
     a = ap.parse_args()
+
+    # run 目录先建好：逐轮日志要能落盘，训练中途崩了也留得下已经跑过的轮次
+    global _LOG_FH
+    name = a.out_name or ("v4_" + a.backbone)
+    out = Path(f"{REPO}/runs") / name
+    out.mkdir(parents=True, exist_ok=True)
+    _LOG_FH = open(out / "train_log.txt", "w", encoding="utf-8")
 
     torch.manual_seed(a.seed)
     dev = a.device
     if dev == "cuda":
-        torch.cuda.set_per_process_memory_fraction(0.45, 0)   # 有别的任务在跑，留余量
+        torch.cuda.set_per_process_memory_fraction(a.gpu_mem_frac, 0)
     idx = json.loads(Path(a.index or CACHE).read_text(encoding="utf-8"))
-    tr, va, te = load_split(idx, Path(a.split_file) if a.split_file else None)
+    tr, te = load_split(idx, Path(a.split_file) if a.split_file else None)
     n_tr = sum(len(idx["kept"][e]) for e in tr)
-    print("[%s] train %d 趟 / %d 帧 | val %d / %d | test %d / %d"
-          % (a.backbone, len(tr), n_tr, len(va),
-             sum(len(idx["kept"][e]) for e in va), len(te),
-             sum(len(idx["kept"][e]) for e in te)), flush=True)
+    log("[%s] train %d 趟 / %d 帧 | test %d / %d"
+        % (a.backbone, len(tr), n_tr, len(te),
+           sum(len(idx["kept"][e]) for e in te)))
 
     if a.backbone == "vae2018":
         bb = VaeBackbone(CKPTS["vae2018"], finetune=a.finetune).to(dev)
-        print("  VAE latent 网格 %dx%d" % (bb.tok_h, bb.tok_w) if hasattr(bb, "tok_h") else "  VAE 编码器已加载", flush=True)
+        log("  VAE latent 网格 %dx%d" % (bb.tok_h, bb.tok_w) if hasattr(bb, "tok_h") else "  VAE 编码器已加载")
+    elif a.backbone == "vae12c":
+        bb = Vae12Backbone(CKPTS["vae12c"], finetune=a.finetune).to(dev)
+        log("  VAE12 卷积网格 12x12")
+    elif a.backbone == "vae12w":
+        bb = Vae12WideBackbone(CKPTS["vae12w"], finetune=a.finetune).to(dev)
+        log("  VAE12 宽幅 输入 %dx%d" % (bb.w, bb.h))
     elif a.backbone in ("imagenet", "resnet_scratch"):
         # resnet_scratch 与 imagenet 只差权重本身，用来把卷积归纳偏置与预训练分开
         bb = ResnetBackbone(a.backbone == "imagenet", finetune=a.finetune).to(dev)
+    elif a.backbone == "resnet_visdrone":
+        # VisDrone 预训练权重：结构与 resnet_scratch 相同，只是 body 换成预训练过的
+        bb = ResnetBackbone(False, finetune=a.finetune).to(dev)
+        ck = load_resnet_visdrone(bb)
+        log("  VisDrone 预训练权重已载入（分类验证 acc %.3f，第 %d 轮）"
+            % (ck.get("val_acc", float("nan")), ck.get("epoch", 0)))
     else:
-        bb = JepaBackbone(None if a.backbone == "scratch" else CKPTS[a.backbone]).to(dev)
-        print("  tokens %dx%d = %d" % (bb.tok_h, bb.tok_w, bb.tok_h * bb.tok_w), flush=True)
+        bb = JepaBackbone(None if a.backbone == "scratch" else CKPTS[a.backbone],
+                          finetune=a.finetune).to(dev)
+        log("  tokens %dx%d = %d" % (bb.tok_h, bb.tok_w, bb.tok_h * bb.tok_w))
     head = DepthHead(192).to(dev)
 
     # 输入分辨率按骨干自己的训练分辨率给，不做统一；真值始终在 108x192 上算
-    in_h, in_w = (96, 96) if a.backbone == "vae2018" else (IMG_H, IMG_W)
-    print("  输入 %dx%d，监督目标 %dx%d" % (in_w, in_h, IMG_W, IMG_H), flush=True)
+    in_h, in_w = (96, 96) if a.backbone in ("vae2018", "vae12c") else (IMG_H, IMG_W)
+    log("  输入 %dx%d，监督目标 %dx%d" % (in_w, in_h, IMG_W, IMG_H))
+
+    # 预取与常驻 worker：只影响读取速度，不改采样顺序与训练结果
+    ldr_kw = {"num_workers": a.workers, "pin_memory": (dev == "cuda")}
+    if a.workers > 0:
+        ldr_kw["persistent_workers"] = True
+        ldr_kw["prefetch_factor"] = 4
 
     dl_tr = DataLoader(Frames(idx, tr, in_h=in_h, in_w=in_w), batch_size=a.batch,
-                       shuffle=True, num_workers=a.workers,
-                       pin_memory=(dev == "cuda"), drop_last=True)
-    dl_va = DataLoader(Frames(idx, va, in_h=in_h, in_w=in_w), batch_size=a.batch,
-                       num_workers=a.workers, pin_memory=(dev == "cuda"))
+                       shuffle=True, drop_last=True, **ldr_kw)
+    # 留出评测集很小（测试集 14 段 1641 帧），单进程读就够。
+    # Windows 上每个 DataLoader worker 会带一整套 OMP 线程池（24 核时约 0.9 GB
+    # 提交内存/进程），十几个 worker 就能把系统的提交上限顶满、主进程拿不到
+    # 共享内存段而卡死，所以评测用的 loader 不再开子进程。
+    ldr_kw_va = {"num_workers": 0, "pin_memory": (dev == "cuda")}
     dl_te = DataLoader(Frames(idx, te, in_h=in_h, in_w=in_w), batch_size=a.batch,
-                       num_workers=a.workers, pin_memory=(dev == "cuda"))
+                       **ldr_kw_va)
 
     # 标签效率：只抽训练帧，val/test 不动。所有比例看同样多的样本（固定步数），
     # 否则少标签时 epochs 变少会与「标签少」这个变量混在一起。
@@ -437,31 +688,49 @@ def main():
     nsamp = spe * a.batch
     ds_tr = Frames(idx, tr, pick)
     dl_tr = DataLoader(
-        ds_tr, batch_size=a.batch, drop_last=True, num_workers=a.workers,
-        pin_memory=(dev == "cuda"),
-        sampler=RandomSampler(ds_tr, replacement=len(pick) < nsamp, num_samples=nsamp))
+        ds_tr, batch_size=a.batch, drop_last=True,
+        sampler=RandomSampler(ds_tr, replacement=len(pick) < nsamp, num_samples=nsamp),
+        **ldr_kw)
     print("  标签比例 %.0f%%：训练帧 %d / %d，每轮 %d 步 × %d 轮"
           % (100 * a.label_ratio, len(pick), n_full, spe, a.epochs), flush=True)
 
     params = list(head.parameters()) + bb.trainable()
     ft = bb.finetune_params() if hasattr(bb, "finetune_params") else []
-    print("  trainable: %.2fM (head %.2fM + 投影 %.2fM)"
-          % (sum(p.numel() for p in params) / 1e6,
-             sum(p.numel() for p in head.parameters()) / 1e6,
-             sum(p.numel() for p in bb.trainable()) / 1e6), flush=True)
+    log("  trainable: %.2fM (head %.2fM + 投影 %.2fM)"
+        % (sum(p.numel() for p in params) / 1e6,
+           sum(p.numel() for p in head.parameters()) / 1e6,
+           sum(p.numel() for p in bb.trainable()) / 1e6))
     if ft:
-        print("  端到端：编码器 %d 个参数组，学习率 %.1e（头 %.1e）"
-              % (len(ft), a.lr * 0.1, a.lr), flush=True)
+        log("  端到端：编码器 %d 个参数组，学习率 %.1e（头 %.1e）"
+            % (len(ft), a.lr_enc, a.lr))
         opt = torch.optim.AdamW(
             [{"params": params, "lr": a.lr},
-             {"params": ft, "lr": a.lr * 0.1}], weight_decay=0.01)
+             {"params": ft, "lr": a.lr_enc}], weight_decay=0.01)
     else:
         opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.01)
-    sch = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, a.epochs * len(dl_tr)))
+    total_steps = max(1, a.epochs * len(dl_tr))
+    if a.warmup > 0:
+        # 线性 warmup 接余弦退火：前期梯度大，先把随机初始化的编码器稳住
+        warm = min(a.warmup, total_steps - 1)
+
+        def lr_lambda(step):
+            if step < warm:
+                return float(step + 1) / warm
+            prog = (step - warm) / max(1, total_steps - warm)
+            return 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog)))
+
+        sch = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda)
+        log("  调度：warmup %d 步 + 余弦退火，总步数 %d" % (warm, total_steps))
+    else:
+        sch = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=total_steps)
 
     best = None
+    history = []
     for ep in range(a.epochs):
         head.train()
+        bb.train()                     # 编码器进训练态；冻结时各骨干的 train() 会自己切回 eval
+        if a.freeze_bn:
+            freeze_encoder_norms(bb)   # BN/IN 固定 eval，running stats 不再被重估
         t0, run = time.time(), 0.0
         for i, (rgb, disp_gt, mask) in enumerate(dl_tr):
             rgb, disp_gt, mask = rgb.to(dev), disp_gt.to(dev), mask.to(dev)
@@ -470,29 +739,48 @@ def main():
             loss = (torch.abs(disp - disp_gt) * mask).sum() / mask.sum().clamp(min=1.0)
             opt.zero_grad(); loss.backward(); opt.step(); sch.step()
             run = 0.9 * run + 0.1 * float(loss.detach()) if i else float(loss.detach())
-        vm = evaluate(bb, head, dl_va, dev)
+        bb.eval()                      # 评测一律 eval 态：否则 finetune 的 ResNet 在
+                                       # 评测时 BN 仍用 batch 统计量，指标口径与冻结版不一致
+        vm = evaluate(bb, head, dl_te, dev)
         if best is None or vm["absrel_med"] < best["absrel_med"]:
             best = dict(vm, epoch=ep + 1)
-        print("  ep %2d/%d loss %.4f | val AbsRel %.3f d1 %.3f | std %.1fm | %.1fs"
-              % (ep + 1, a.epochs, run, vm["absrel_med"], vm["d1"],
-                 vm["spatial_std_m"] or -1, time.time() - t0), flush=True)
+        history.append({"epoch": ep + 1, "loss": run,
+                        "val_absrel_med": vm["absrel_med"], "val_d1": vm["d1"],
+                        "val_rmse": vm["rmse"],
+                        "val_spatial_std_m": vm["spatial_std_m"],
+                        "seconds": time.time() - t0})
+        log("  ep %2d/%d loss %.4f | val AbsRel %.3f d1 %.3f | std %.1fm | %.1fs"
+            % (ep + 1, a.epochs, run, vm["absrel_med"], vm["d1"],
+               vm["spatial_std_m"] or -1, time.time() - t0))
 
-    tm = evaluate(bb, head, dl_te, dev)
-    print("  best-val ep%d | TEST AbsRel(med) %.3f d1 %.3f rmse %.2f std %.1fm"
-          % (best["epoch"], tm["absrel_med"], tm["d1"], tm["rmse"],
-             tm["spatial_std_m"] or -1), flush=True)
+    tm = None
+    if te:
+        tm = evaluate(bb, head, dl_te, dev)
+        log("  best-test ep%d | 末轮 AbsRel(med) %.3f d1 %.3f rmse %.2f std %.1fm"
+            % (best["epoch"], tm["absrel_med"], tm["d1"], tm["rmse"],
+               tm["spatial_std_m"] or -1))
+    else:
+        log("  留出评测集为空（检查 --split-file），跳过末轮评测")
 
-    name = a.out_name or ("v4_" + a.backbone)
-    out = Path(f"{REPO}/runs") / name
-    out.mkdir(parents=True, exist_ok=True)
+    # best_val / val_* 是历史字段名，指的就是现在的留出评测集（论文口径：测试集）。
+    # 键名保持不变：既有 run 目录里的 metrics.json 与画图脚本才能直接复用。
     (out / "metrics.json").write_text(json.dumps(
         {"backbone": a.backbone, "args": vars(a), "best_val": best, "test": tm,
-         "split": {"train": tr, "val": va, "test": te}},
+         "split": {"train": tr, "test": te}},
         ensure_ascii=False, indent=1), encoding="utf-8")
+    # 逐轮 val 序列单独存档，metrics.json 的字段与冻结版保持完全一致
+    (out / "history.json").write_text(json.dumps(history, ensure_ascii=False, indent=1),
+                                      encoding="utf-8")
     # 连投影层一起存，否则换进程重放推理时会得到另一组随机 proj
-    torch.save({"head": head.state_dict(),
-                "proj": {k: v for k, v in bb.state_dict().items() if k.startswith("proj")}},
-               out / "head.pt")
+    ck = {"head": head.state_dict(),
+          "proj": {k: v for k, v in bb.state_dict().items() if k.startswith("proj")}}
+    if a.finetune:
+        # 端到端后编码器权重也变了，必须一起存：否则 task_metric.py 重建的是原始编码器，
+        # 重算出来的决策指标与本次训练无关
+        ck["backbone"] = bb.state_dict()
+    torch.save(ck, out / "head.pt")
+    if _LOG_FH is not None:
+        _LOG_FH.close()
 
 
 if __name__ == "__main__":

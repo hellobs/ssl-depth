@@ -14,6 +14,10 @@ from pathlib import Path as _Path
 REPO = str(_Path(__file__).resolve().parents[1])
 DATA = str(_Path(_os.environ.get("WM_DATA_ROOT", _Path(__file__).resolve().parents[2] / "wmdata")))
 MICROW = str(_Path(_os.environ.get("WM_CODE_ROOT", _Path(__file__).resolve().parents[2] / "microwm")))
+# 划分文件：包内自带的 v7_split.json 优先，否则用仓库的 runs/v7_split.json
+_SPLIT_LOCAL = _Path(__file__).resolve().parents[1] / "v7_split.json"
+SPLIT_FILE = str(_SPLIT_LOCAL if _SPLIT_LOCAL.exists()
+                  else _Path(__file__).resolve().parents[1] / "runs" / "v7_split.json")
 # ---
 
 import argparse
@@ -36,9 +40,9 @@ def main():
     a = ap.parse_args()
 
     idx = json.loads(Path(a.index or CACHE).read_text(encoding="utf-8"))
-    sp_path = Path(a.split_file) if a.split_file else (ROOT / "runs" / "v4_imagenet" / "metrics.json")
+    sp_path = Path(a.split_file) if a.split_file else Path(SPLIT_FILE)
     sp = json.loads(sp_path.read_text(encoding="utf-8"))["split"]
-    eps = sorted(set(sp["val"]) | set(sp["test"]))
+    eps = sorted(set(sp["test"]))
 
     bb, head, dev = build(a.backbone, a.run)
     g, p = collect(bb, head, dev, idx, eps)
